@@ -3,8 +3,8 @@
 -- 04. Procedimientos almacenados
 -- ------------------------------------------------------------
 -- Cada procedimiento sabe quién lo llama con USER_NAME(): el usuario de la
--- base se llama igual que su LOGIN y está ligado a su persona en
--- seguridad.usuario. Así un mesero no puede tocar mesas de otra zona y un
+-- base se llama igual que su LOGIN, y ese nombre está en login_sql del
+-- gerente, del mesero o del cliente. Así un mesero no puede tocar mesas de otra zona y un
 -- cliente no puede tocar órdenes de otro cliente.
 --
 -- Los errores se avisan con RAISERROR y la interfaz los muestra tal cual.
@@ -25,40 +25,28 @@ CREATE OR ALTER PROCEDURE seguridad.sp_mi_usuario
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @v_rol VARCHAR(10);
-
     -- El administrador (sysadmin) entra a la base como dbo
     IF USER_NAME() = 'dbo'
     BEGIN
-        SELECT 'admin' AS rol, 0 AS id, 'Administrador' AS nombre, '' AS apellido,
-               '' AS zona, 0 AS id_zona;
+        SELECT 'admin' AS rol, 0 AS id, 'Administrador' AS nombre, '' AS apellido, '' AS zona;
         RETURN;
     END
 
-    SELECT @v_rol = rol FROM seguridad.usuario WHERE login_sql = USER_NAME() AND activo = 1;
+    -- El rol sale de la tabla donde está su login (no se guarda aparte)
+    IF EXISTS (SELECT * FROM personal.gerente WHERE login_sql = USER_NAME())
+        SELECT 'gerente' AS rol, id_gerente AS id, nombre, apellido, sucursal AS zona
+        FROM personal.gerente
+        WHERE login_sql = USER_NAME();
 
-    IF @v_rol = 'gerente'
-        SELECT 'gerente' AS rol, G.id_gerente AS id, G.nombre, G.apellido,
-               G.sucursal AS zona, 0 AS id_zona
-        FROM seguridad.usuario AS U
-             INNER JOIN personal.gerente AS G ON G.id_gerente = U.id_gerente
-        WHERE U.login_sql = USER_NAME();
+    IF EXISTS (SELECT * FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1)
+        SELECT 'mesero' AS rol, id_mesero AS id, nombre, apellido, zona
+        FROM personal.mesero
+        WHERE login_sql = USER_NAME() AND activo = 1;
 
-    IF @v_rol = 'mesero'
-        SELECT 'mesero' AS rol, M.id_mesero AS id, M.nombre, M.apellido,
-               Z.nombre AS zona, M.id_zona
-        FROM seguridad.usuario AS U
-             INNER JOIN personal.mesero AS M ON M.id_mesero = U.id_mesero
-             INNER JOIN personal.zona AS Z ON Z.id_zona = M.id_zona
-        WHERE U.login_sql = USER_NAME()
-          AND M.activo = 1;
-
-    IF @v_rol = 'cliente'
-        SELECT 'cliente' AS rol, C.id_cliente AS id, C.nombre, C.apellido,
-               '' AS zona, 0 AS id_zona
-        FROM seguridad.usuario AS U
-             INNER JOIN reservaciones.cliente AS C ON C.id_cliente = U.id_cliente
-        WHERE U.login_sql = USER_NAME();
+    IF EXISTS (SELECT * FROM reservaciones.cliente WHERE login_sql = USER_NAME())
+        SELECT 'cliente' AS rol, id_cliente AS id, nombre, apellido, '' AS zona
+        FROM reservaciones.cliente
+        WHERE login_sql = USER_NAME();
 END;
 GO
 
@@ -71,21 +59,24 @@ CREATE OR ALTER PROCEDURE pedidos.sp_mesas_mesero
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'mesero'
     BEGIN
         RAISERROR('Solo un mesero puede hacer esto.', 16, 1);
         RETURN;
     END
 
-    SELECT V.id_mesa, V.numero_mesa, V.zona, V.capacidad,
-           V.ordenes_abiertas, V.reservas_hoy, V.hora_reserva
+    SELECT V.id_mesa, V.numero_mesa, V.zona, V.capacidad, V.ordenes_abiertas
     FROM reservaciones.vw_estado_mesas AS V
-    WHERE V.id_zona = (SELECT id_zona FROM personal.mesero WHERE id_mesero = @v_yo_mesero)
+    WHERE V.zona = (SELECT zona FROM personal.mesero WHERE id_mesero = @v_yo_mesero)
     ORDER BY V.numero_mesa;
 END;
 GO
@@ -95,29 +86,26 @@ CREATE OR ALTER PROCEDURE pedidos.sp_mesas_libres
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- Mesas sin orden abierta y sin reservación para hoy (para el cliente que llega sin reservar)
+    -- Mesas sin orden abierta (para el cliente que llega)
     SELECT id_mesa, numero_mesa, zona, capacidad
     FROM reservaciones.vw_estado_mesas
     WHERE ordenes_abiertas = 0
-      AND reservas_hoy = 0
     ORDER BY capacidad, numero_mesa;
 END;
 GO
 
--- Reservación de hoy de una mesa (si tiene)
-CREATE OR ALTER PROCEDURE reservaciones.sp_reservacion_hoy
-    @p_id_mesa INT
+-- Reservaciones de hoy que todavía no llegan (el mesero elige a cuál le abre la mesa)
+CREATE OR ALTER PROCEDURE reservaciones.sp_reservaciones_hoy
 AS
 BEGIN
     SET NOCOUNT ON;
-    SELECT TOP 1 R.id_reservacion,
+    SELECT R.id_reservacion,
            C.nombre + ' ' + C.apellido AS cliente,
            R.fecha_hora,
            R.num_personas
     FROM reservaciones.reservacion AS R
          INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
-    WHERE R.id_mesa = @p_id_mesa
-      AND R.estado IN ('pendiente', 'confirmada')
+    WHERE R.estado IN ('pendiente', 'confirmada')
       AND CAST(R.fecha_hora AS DATE) = CAST(GETDATE() AS DATE)
     ORDER BY R.fecha_hora;
 END;
@@ -132,15 +120,19 @@ AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
-    DECLARE @v_zona INT, @v_capacidad INT, @v_mesero INT, @v_cliente INT;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
+    DECLARE @v_zona VARCHAR(10), @v_capacidad INT, @v_mesero INT, @v_cliente INT;
     DECLARE @v_origen VARCHAR(10), @v_orden INT;
 
-    SELECT @v_zona = id_zona, @v_capacidad = capacidad
+    SELECT @v_zona = zona, @v_capacidad = capacidad
     FROM reservaciones.mesa WHERE id_mesa = @p_id_mesa;
 
     IF @v_zona IS NULL
@@ -166,7 +158,7 @@ BEGIN
 
     IF @v_rol = 'mesero'
     BEGIN
-        IF @v_zona <> (SELECT id_zona FROM personal.mesero WHERE id_mesero = @v_yo_mesero)
+        IF @v_zona <> (SELECT zona FROM personal.mesero WHERE id_mesero = @v_yo_mesero)
         BEGIN
             RAISERROR('La mesa no pertenece a tu zona.', 16, 1);
             RETURN;
@@ -179,7 +171,7 @@ BEGIN
         -- Cliente (o administrador probando): se asigna un mesero activo de la zona
         SELECT TOP 1 @v_mesero = id_mesero
         FROM personal.mesero
-        WHERE id_zona = @v_zona AND activo = 1
+        WHERE zona = @v_zona AND activo = 1
         ORDER BY id_mesero;
 
         IF @v_mesero IS NULL
@@ -205,10 +197,10 @@ BEGIN
     BEGIN
         IF NOT EXISTS (SELECT * FROM reservaciones.reservacion
                        WHERE id_reservacion = @p_id_reservacion
-                         AND id_mesa = @p_id_mesa
+                         AND CAST(fecha_hora AS DATE) = CAST(GETDATE() AS DATE)
                          AND estado IN ('pendiente', 'confirmada'))
         BEGIN
-            RAISERROR('La reservación no es de esta mesa o ya no está activa.', 16, 1);
+            RAISERROR('La reservación no es de hoy o ya no está activa.', 16, 1);
             RETURN;
         END
         IF @v_rol = 'cliente' AND NOT EXISTS (SELECT * FROM reservaciones.reservacion
@@ -250,11 +242,15 @@ CREATE OR ALTER PROCEDURE pedidos.sp_orden_de_mesa
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     DECLARE @v_orden INT;
 
     SELECT TOP 1 @v_orden = id_orden
@@ -282,8 +278,8 @@ BEGIN
     IF @v_rol = 'mesero' AND NOT EXISTS (SELECT * FROM pedidos.orden AS O
                                               INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
                                          WHERE O.id_orden = @v_orden
-                                           AND M.id_zona = (SELECT id_zona FROM personal.mesero
-                                                            WHERE id_mesero = @v_yo_mesero))
+                                           AND M.zona = (SELECT zona FROM personal.mesero
+                                                         WHERE id_mesero = @v_yo_mesero))
     BEGIN
         RAISERROR('La orden es de una mesa fuera de tu zona.', 16, 1);
         RETURN;
@@ -303,22 +299,25 @@ CREATE OR ALTER PROCEDURE pedidos.sp_mi_orden
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'cliente'
     BEGIN
         RAISERROR('Solo un cliente puede hacer esto.', 16, 1);
         RETURN;
     END
 
-    SELECT TOP 1 O.id_orden, O.num_personas, M.numero_mesa, Z.nombre AS zona,
+    SELECT TOP 1 O.id_orden, O.num_personas, M.numero_mesa, M.zona,
            ME.nombre + ' ' + ME.apellido AS mesero
     FROM pedidos.orden AS O
          INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
-         INNER JOIN personal.zona AS Z ON Z.id_zona = M.id_zona
          INNER JOIN personal.mesero AS ME ON ME.id_mesero = O.id_mesero
     WHERE O.id_cliente = @v_yo_cliente
       AND O.estado = 'abierta'
@@ -334,11 +333,15 @@ CREATE OR ALTER PROCEDURE pedidos.sp_agregar_platillo
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     -- Un cliente solo toca sus órdenes; un mesero, solo las de su zona
     IF NOT EXISTS (SELECT * FROM pedidos.orden WHERE id_orden = @p_id_orden)
     BEGIN
@@ -354,8 +357,8 @@ BEGIN
     IF @v_rol = 'mesero' AND NOT EXISTS (SELECT * FROM pedidos.orden AS O
                                               INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
                                          WHERE O.id_orden = @p_id_orden
-                                           AND M.id_zona = (SELECT id_zona FROM personal.mesero
-                                                            WHERE id_mesero = @v_yo_mesero))
+                                           AND M.zona = (SELECT zona FROM personal.mesero
+                                                         WHERE id_mesero = @v_yo_mesero))
     BEGIN
         RAISERROR('La orden es de una mesa fuera de tu zona.', 16, 1);
         RETURN;
@@ -377,14 +380,14 @@ BEGIN
         RETURN;
     END
 
-    IF EXISTS (SELECT * FROM pedidos.detalle_orden
+    IF EXISTS (SELECT * FROM pedidos.contiene
                WHERE id_orden = @p_id_orden AND id_platillo = @p_id_platillo)
-        UPDATE pedidos.detalle_orden
+        UPDATE pedidos.contiene
         SET cantidad = cantidad + @p_cantidad
         WHERE id_orden = @p_id_orden AND id_platillo = @p_id_platillo;
     ELSE
         -- Se copia el precio de hoy: si después cambia, esta orden no se mueve
-        INSERT INTO pedidos.detalle_orden (id_orden, id_platillo, cantidad, precio_unitario)
+        INSERT INTO pedidos.contiene (id_orden, id_platillo, cantidad, precio_unitario)
         SELECT @p_id_orden, id_platillo, @p_cantidad, precio
         FROM menu.platillo
         WHERE id_platillo = @p_id_platillo;
@@ -399,11 +402,15 @@ CREATE OR ALTER PROCEDURE pedidos.sp_quitar_platillo
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     -- Un cliente solo toca sus órdenes; un mesero, solo las de su zona
     IF NOT EXISTS (SELECT * FROM pedidos.orden WHERE id_orden = @p_id_orden)
     BEGIN
@@ -419,8 +426,8 @@ BEGIN
     IF @v_rol = 'mesero' AND NOT EXISTS (SELECT * FROM pedidos.orden AS O
                                               INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
                                          WHERE O.id_orden = @p_id_orden
-                                           AND M.id_zona = (SELECT id_zona FROM personal.mesero
-                                                            WHERE id_mesero = @v_yo_mesero))
+                                           AND M.zona = (SELECT zona FROM personal.mesero
+                                                         WHERE id_mesero = @v_yo_mesero))
     BEGIN
         RAISERROR('La orden es de una mesa fuera de tu zona.', 16, 1);
         RETURN;
@@ -431,11 +438,11 @@ BEGIN
         RETURN;
     END
     -- Si se quitan todos, se borra la línea; si no, solo baja la cantidad
-    DELETE FROM pedidos.detalle_orden
+    DELETE FROM pedidos.contiene
     WHERE id_orden = @p_id_orden AND id_platillo = @p_id_platillo
       AND cantidad <= @p_cantidad;
 
-    UPDATE pedidos.detalle_orden
+    UPDATE pedidos.contiene
     SET cantidad = cantidad - @p_cantidad
     WHERE id_orden = @p_id_orden AND id_platillo = @p_id_platillo;
 END;
@@ -447,11 +454,15 @@ CREATE OR ALTER PROCEDURE pedidos.sp_detalle_orden
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     -- Un cliente solo toca sus órdenes; un mesero, solo las de su zona
     IF NOT EXISTS (SELECT * FROM pedidos.orden WHERE id_orden = @p_id_orden)
     BEGIN
@@ -467,8 +478,8 @@ BEGIN
     IF @v_rol = 'mesero' AND NOT EXISTS (SELECT * FROM pedidos.orden AS O
                                               INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
                                          WHERE O.id_orden = @p_id_orden
-                                           AND M.id_zona = (SELECT id_zona FROM personal.mesero
-                                                            WHERE id_mesero = @v_yo_mesero))
+                                           AND M.zona = (SELECT zona FROM personal.mesero
+                                                         WHERE id_mesero = @v_yo_mesero))
     BEGIN
         RAISERROR('La orden es de una mesa fuera de tu zona.', 16, 1);
         RETURN;
@@ -476,7 +487,7 @@ BEGIN
 
     SELECT D.id_platillo, P.nombre, D.cantidad, D.precio_unitario,
            CAST(D.cantidad * D.precio_unitario AS DECIMAL(10,2)) AS importe
-    FROM pedidos.detalle_orden AS D
+    FROM pedidos.contiene AS D
          INNER JOIN menu.platillo AS P ON P.id_platillo = D.id_platillo
     WHERE D.id_orden = @p_id_orden
     ORDER BY P.id_platillo;
@@ -489,11 +500,15 @@ CREATE OR ALTER PROCEDURE pedidos.sp_cancelar_orden
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     -- Un cliente solo toca sus órdenes; un mesero, solo las de su zona
     IF NOT EXISTS (SELECT * FROM pedidos.orden WHERE id_orden = @p_id_orden)
     BEGIN
@@ -509,8 +524,8 @@ BEGIN
     IF @v_rol = 'mesero' AND NOT EXISTS (SELECT * FROM pedidos.orden AS O
                                               INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
                                          WHERE O.id_orden = @p_id_orden
-                                           AND M.id_zona = (SELECT id_zona FROM personal.mesero
-                                                            WHERE id_mesero = @v_yo_mesero))
+                                           AND M.zona = (SELECT zona FROM personal.mesero
+                                                         WHERE id_mesero = @v_yo_mesero))
     BEGIN
         RAISERROR('La orden es de una mesa fuera de tu zona.', 16, 1);
         RETURN;
@@ -520,7 +535,7 @@ BEGIN
         RAISERROR('La orden ya fue cobrada o cancelada.', 16, 1);
         RETURN;
     END
-    IF EXISTS (SELECT * FROM pedidos.detalle_orden WHERE id_orden = @p_id_orden)
+    IF EXISTS (SELECT * FROM pedidos.contiene WHERE id_orden = @p_id_orden)
     BEGIN
         RAISERROR('Primero quita los platillos de la orden.', 16, 1);
         RETURN;
@@ -530,7 +545,7 @@ BEGIN
 END;
 GO
 
--- Cobra la cuenta: crea cuenta, pago y recibo; la mesa queda libre
+-- Cobra la cuenta: crea la cuenta y su pago; la mesa queda libre
 CREATE OR ALTER PROCEDURE pedidos.sp_cobrar
     @p_id_orden INT,
     @p_propina_pct INT,
@@ -542,11 +557,15 @@ AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     -- Un cliente solo toca sus órdenes; un mesero, solo las de su zona
     IF NOT EXISTS (SELECT * FROM pedidos.orden WHERE id_orden = @p_id_orden)
     BEGIN
@@ -562,8 +581,8 @@ BEGIN
     IF @v_rol = 'mesero' AND NOT EXISTS (SELECT * FROM pedidos.orden AS O
                                               INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
                                          WHERE O.id_orden = @p_id_orden
-                                           AND M.id_zona = (SELECT id_zona FROM personal.mesero
-                                                            WHERE id_mesero = @v_yo_mesero))
+                                           AND M.zona = (SELECT zona FROM personal.mesero
+                                                         WHERE id_mesero = @v_yo_mesero))
     BEGIN
         RAISERROR('La orden es de una mesa fuera de tu zona.', 16, 1);
         RETURN;
@@ -574,7 +593,7 @@ BEGIN
         RETURN;
     END
     DECLARE @v_subtotal DECIMAL(10,2), @v_descuento DECIMAL(10,2), @v_propina DECIMAL(10,2);
-    DECLARE @v_total DECIMAL(10,2), @v_cuenta INT, @v_folio VARCHAR(20);
+    DECLARE @v_total DECIMAL(10,2), @v_cuenta INT;
 
     IF @p_descuento_pct NOT BETWEEN 0 AND 10
     BEGIN
@@ -598,7 +617,7 @@ BEGIN
     END
 
     SELECT @v_subtotal = ISNULL(SUM(cantidad * precio_unitario), 0)
-    FROM pedidos.detalle_orden
+    FROM pedidos.contiene
     WHERE id_orden = @p_id_orden;
 
     IF @v_subtotal = 0
@@ -619,58 +638,54 @@ BEGIN
     END
 
     BEGIN TRAN;
-        INSERT INTO pedidos.cuenta (id_orden, subtotal, descuento_pct, monto_descuento,
-                                    propina_pct, monto_propina, total)
-        VALUES (@p_id_orden, @v_subtotal, @p_descuento_pct, @v_descuento,
-                @p_propina_pct, @v_propina, @v_total);
+        -- La cuenta solo guarda los porcentajes; los montos los calcula pedidos.vw_cuentas
+        INSERT INTO pedidos.cuenta (id_orden, descuento_pct, propina_pct)
+        VALUES (@p_id_orden, @p_descuento_pct, @p_propina_pct);
         SET @v_cuenta = SCOPE_IDENTITY();
 
         IF @p_id_forma_pago = 1
-            INSERT INTO pedidos.pago (id_cuenta, id_forma_pago, monto, recibido)
-            VALUES (@v_cuenta, 1, @v_total, @p_recibido);
+            INSERT INTO pedidos.pago (id_cuenta, id_forma_pago, recibido)
+            VALUES (@v_cuenta, 1, @p_recibido);
         ELSE
-            INSERT INTO pedidos.pago (id_cuenta, id_forma_pago, monto, ultimos4)
-            VALUES (@v_cuenta, @p_id_forma_pago, @v_total, @p_ultimos4);
+            INSERT INTO pedidos.pago (id_cuenta, id_forma_pago, ultimos4)
+            VALUES (@v_cuenta, @p_id_forma_pago, @p_ultimos4);
 
         UPDATE pedidos.orden SET estado = 'pagada' WHERE id_orden = @p_id_orden;
 
-        SET @v_folio = 'R-' + CAST(@v_cuenta AS VARCHAR(10));
-        INSERT INTO pedidos.comprobante (id_cuenta, tipo, folio)
-        VALUES (@v_cuenta, 'recibo', @v_folio);
-
-        -- Lo pagado tiene que cubrir exactamente el total; si no, se deshace todo
-        IF (SELECT SUM(monto) FROM pedidos.pago WHERE id_cuenta = @v_cuenta) <> @v_total
+        -- El total que calcula la vista tiene que ser el mismo que se le cobró al cliente;
+        -- si no coincide, se deshace todo
+        IF (SELECT total FROM pedidos.vw_cuentas WHERE id_cuenta = @v_cuenta) <> @v_total
         BEGIN
             ROLLBACK;
-            RAISERROR('El pago no coincide con el total. No se cobró nada.', 16, 1);
+            RAISERROR('El total no coincide. No se cobró nada.', 16, 1);
             RETURN;
         END
     COMMIT;
 
-    SELECT @p_id_orden     AS id_orden,
-           @v_cuenta       AS id_cuenta,
-           @v_folio        AS folio,
-           @v_subtotal     AS subtotal,
-           @p_descuento_pct AS descuento_pct,
-           @v_descuento    AS monto_descuento,
-           @p_propina_pct  AS propina_pct,
-           @v_propina      AS monto_propina,
-           @v_total        AS total;
+    -- Recibo: la cuenta con sus montos (folio R-id_cuenta)
+    SELECT id_orden, id_cuenta, folio, subtotal, descuento_pct, monto_descuento,
+           propina_pct, monto_propina, total
+    FROM pedidos.vw_cuentas
+    WHERE id_cuenta = @v_cuenta;
 END;
 GO
 
--- Factura de una cuenta pagada: copia los datos fiscales del cliente
+-- Factura de una cuenta pagada (usa los datos fiscales del cliente)
 CREATE OR ALTER PROCEDURE pedidos.sp_solicitar_factura
     @p_id_cuenta INT,
     @p_uso_cfdi VARCHAR(4)
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     DECLARE @v_orden INT, @v_cliente INT, @v_rfc VARCHAR(13), @v_razon VARCHAR(150);
 
     SELECT @v_orden = id_orden FROM pedidos.cuenta WHERE id_cuenta = @p_id_cuenta;
@@ -694,8 +709,8 @@ BEGIN
     IF @v_rol = 'mesero' AND NOT EXISTS (SELECT * FROM pedidos.orden AS O
                                               INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
                                          WHERE O.id_orden = @v_orden
-                                           AND M.id_zona = (SELECT id_zona FROM personal.mesero
-                                                            WHERE id_mesero = @v_yo_mesero))
+                                           AND M.zona = (SELECT zona FROM personal.mesero
+                                                         WHERE id_mesero = @v_yo_mesero))
     BEGIN
         RAISERROR('La orden es de una mesa fuera de tu zona.', 16, 1);
         RETURN;
@@ -716,14 +731,15 @@ BEGIN
         RETURN;
     END
 
-    IF NOT EXISTS (SELECT * FROM pedidos.comprobante WHERE id_cuenta = @p_id_cuenta AND tipo = 'factura')
-        INSERT INTO pedidos.comprobante (id_cuenta, tipo, folio, rfc, razon_social, uso_cfdi)
-        VALUES (@p_id_cuenta, 'factura', 'F-' + CAST(@p_id_cuenta AS VARCHAR(10)),
-                @v_rfc, @v_razon, @p_uso_cfdi);
+    IF NOT EXISTS (SELECT * FROM pedidos.factura WHERE id_cuenta = @p_id_cuenta)
+        INSERT INTO pedidos.factura (id_cuenta, uso_cfdi) VALUES (@p_id_cuenta, @p_uso_cfdi);
 
-    SELECT folio, rfc, razon_social, uso_cfdi, fecha
-    FROM pedidos.comprobante
-    WHERE id_cuenta = @p_id_cuenta AND tipo = 'factura';
+    -- RFC y razón social se leen del cliente (no se copian a la factura)
+    SELECT 'F-' + CAST(F.id_cuenta AS VARCHAR(10)) AS folio,
+           C.rfc, C.razon_social, F.uso_cfdi, F.fecha
+    FROM pedidos.factura AS F
+         INNER JOIN reservaciones.cliente AS C ON C.id_cliente = @v_cliente
+    WHERE F.id_cuenta = @p_id_cuenta;
 END;
 GO
 
@@ -732,11 +748,15 @@ CREATE OR ALTER PROCEDURE pedidos.sp_mis_consumos
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'cliente'
     BEGIN
         RAISERROR('Solo un cliente puede hacer esto.', 16, 1);
@@ -746,14 +766,13 @@ BEGIN
     SELECT C.id_cuenta, C.id_orden, C.fecha, M.numero_mesa,
            ME.nombre + ' ' + ME.apellido AS mesero,
            C.subtotal, C.descuento_pct, C.monto_descuento, C.propina_pct, C.monto_propina, C.total,
-           (SELECT folio FROM pedidos.comprobante AS R
-            WHERE R.id_cuenta = C.id_cuenta AND R.tipo = 'recibo') AS folio,
-           (SELECT COUNT(*) FROM pedidos.comprobante AS F
-            WHERE F.id_cuenta = C.id_cuenta AND F.tipo = 'factura') AS tiene_factura,
-           (SELECT TOP 1 FP.descripcion FROM pedidos.pago AS P
+           C.folio,
+           (SELECT COUNT(*) FROM pedidos.factura AS F
+            WHERE F.id_cuenta = C.id_cuenta) AS tiene_factura,
+           (SELECT FP.descripcion FROM pedidos.pago AS P
                 INNER JOIN pedidos.forma_pago AS FP ON FP.id_forma_pago = P.id_forma_pago
             WHERE P.id_cuenta = C.id_cuenta) AS forma_pago
-    FROM pedidos.cuenta AS C
+    FROM pedidos.vw_cuentas AS C
          INNER JOIN pedidos.orden AS O ON O.id_orden = C.id_orden
          INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
          INNER JOIN personal.mesero AS ME ON ME.id_mesero = O.id_mesero
@@ -766,49 +785,25 @@ GO
 -- reservaciones
 -- ============================================================
 
--- Mesas que se pueden reservar un día para cierto número de personas
-CREATE OR ALTER PROCEDURE reservaciones.sp_mesas_disponibles
-    @p_fecha DATE,
-    @p_personas INT
-AS
-BEGIN
-    SET NOCOUNT ON;
-    SELECT M.id_mesa, M.numero_mesa, Z.nombre AS zona, M.capacidad
-    FROM reservaciones.mesa AS M
-         INNER JOIN personal.zona AS Z ON Z.id_zona = M.id_zona
-    WHERE M.capacidad >= @p_personas
-      AND M.id_mesa NOT IN (SELECT R.id_mesa
-                            FROM reservaciones.reservacion AS R
-                            WHERE CAST(R.fecha_hora AS DATE) = @p_fecha
-                              AND R.estado IN ('pendiente', 'confirmada'))
-    ORDER BY M.capacidad, M.numero_mesa;
-END;
-GO
-
--- El cliente reserva una mesa
+-- El cliente reserva fecha, hora y personas (la mesa se elige al llegar)
 CREATE OR ALTER PROCEDURE reservaciones.sp_crear_reservacion
-    @p_id_mesa INT,
     @p_fecha_hora DATETIME,
     @p_num_personas INT
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'cliente'
     BEGIN
         RAISERROR('Solo un cliente puede hacer esto.', 16, 1);
-        RETURN;
-    END
-    DECLARE @v_capacidad INT;
-
-    SELECT @v_capacidad = capacidad FROM reservaciones.mesa WHERE id_mesa = @p_id_mesa;
-    IF @v_capacidad IS NULL
-    BEGIN
-        RAISERROR('La mesa no existe.', 16, 1);
         RETURN;
     END
     IF @p_fecha_hora <= GETDATE()
@@ -816,22 +811,33 @@ BEGIN
         RAISERROR('La reservación tiene que ser para una fecha y hora futura.', 16, 1);
         RETURN;
     END
-    IF @p_num_personas <= 0 OR @p_num_personas > @v_capacidad
+    IF @p_num_personas <= 0
+       OR @p_num_personas > (SELECT MAX(capacidad) FROM reservaciones.mesa)
     BEGIN
-        RAISERROR('El número de personas no cabe en esa mesa.', 16, 1);
+        RAISERROR('No hay mesas para ese número de personas.', 16, 1);
+        RETURN;
+    END
+    -- Que ese día quede al menos una mesa de ese tamaño sin apartar
+    IF (SELECT COUNT(*) FROM reservaciones.reservacion
+        WHERE CAST(fecha_hora AS DATE) = CAST(@p_fecha_hora AS DATE)
+          AND estado IN ('pendiente', 'confirmada')
+          AND num_personas >= @p_num_personas)
+       >= (SELECT COUNT(*) FROM reservaciones.mesa WHERE capacidad >= @p_num_personas)
+    BEGIN
+        RAISERROR('Ya no hay mesas de ese tamaño para ese día.', 16, 1);
         RETURN;
     END
     IF EXISTS (SELECT * FROM reservaciones.reservacion
-               WHERE id_mesa = @p_id_mesa
+               WHERE id_cliente = @v_yo_cliente
                  AND CAST(fecha_hora AS DATE) = CAST(@p_fecha_hora AS DATE)
                  AND estado IN ('pendiente', 'confirmada'))
     BEGIN
-        RAISERROR('Esa mesa ya está reservada ese día.', 16, 1);
+        RAISERROR('Ya tienes una reservación ese día.', 16, 1);
         RETURN;
     END
 
-    INSERT INTO reservaciones.reservacion (id_cliente, id_mesa, fecha_hora, num_personas, estado)
-    VALUES (@v_yo_cliente, @p_id_mesa, @p_fecha_hora, @p_num_personas, 'confirmada');
+    INSERT INTO reservaciones.reservacion (id_cliente, fecha_hora, num_personas, estado)
+    VALUES (@v_yo_cliente, @p_fecha_hora, @p_num_personas, 'confirmada');
 
     SELECT SCOPE_IDENTITY() AS id_reservacion;
 END;
@@ -843,11 +849,15 @@ CREATE OR ALTER PROCEDURE reservaciones.sp_cancelar_reservacion
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'cliente'
     BEGIN
         RAISERROR('Solo un cliente puede hacer esto.', 16, 1);
@@ -872,22 +882,23 @@ CREATE OR ALTER PROCEDURE reservaciones.sp_mis_reservaciones
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'cliente'
     BEGIN
         RAISERROR('Solo un cliente puede hacer esto.', 16, 1);
         RETURN;
     END
 
-    SELECT R.id_reservacion, R.id_mesa, M.numero_mesa, Z.nombre AS zona,
-           R.fecha_hora, R.num_personas, R.estado
+    SELECT R.id_reservacion, R.fecha_hora, R.num_personas, R.estado
     FROM reservaciones.reservacion AS R
-         INNER JOIN reservaciones.mesa AS M ON M.id_mesa = R.id_mesa
-         INNER JOIN personal.zona AS Z ON Z.id_zona = M.id_zona
     WHERE R.id_cliente = @v_yo_cliente
     ORDER BY R.fecha_hora DESC;
 END;
@@ -898,11 +909,15 @@ CREATE OR ALTER PROCEDURE reservaciones.sp_mis_datos
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'cliente'
     BEGIN
         RAISERROR('Solo un cliente puede hacer esto.', 16, 1);
@@ -926,11 +941,15 @@ CREATE OR ALTER PROCEDURE reservaciones.sp_actualizar_mis_datos
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'cliente'
     BEGIN
         RAISERROR('Solo un cliente puede hacer esto.', 16, 1);
@@ -963,18 +982,22 @@ CREATE OR ALTER PROCEDURE personal.sp_guardar_mesero
     @p_id_mesero INT,
     @p_nombre VARCHAR(50),
     @p_apellido VARCHAR(50),
-    @p_id_zona INT,
+    @p_zona VARCHAR(10),
     @p_sueldo DECIMAL(10,2),
     @p_activo BIT
 AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'gerente'
     BEGIN
         RAISERROR('Solo el gerente puede hacer esto.', 16, 1);
@@ -991,8 +1014,8 @@ BEGIN
     -- Mesero nuevo
     IF @p_id_mesero IS NULL
     BEGIN
-        INSERT INTO personal.mesero (nombre, apellido, id_zona, sueldo, activo)
-        VALUES (@p_nombre, @p_apellido, @p_id_zona, @p_sueldo, @p_activo);
+        INSERT INTO personal.mesero (nombre, apellido, zona, sueldo, activo)
+        VALUES (@p_nombre, @p_apellido, @p_zona, @p_sueldo, @p_activo);
         SELECT SCOPE_IDENTITY() AS id_mesero;
         RETURN;
     END
@@ -1008,14 +1031,14 @@ BEGIN
         UPDATE personal.mesero
         SET nombre = @p_nombre,
             apellido = @p_apellido,
-            id_zona = @p_id_zona,
+            zona = @p_zona,
             sueldo = @p_sueldo,
             activo = @p_activo
         WHERE id_mesero = @p_id_mesero;
 
         IF @v_sueldo_anterior <> @p_sueldo
-            INSERT INTO personal.historial_sueldo (id_mesero, sueldo_anterior, sueldo_nuevo, id_gerente)
-            VALUES (@p_id_mesero, @v_sueldo_anterior, @p_sueldo, @v_yo_gerente);
+            INSERT INTO personal.historial_sueldo (id_mesero, sueldo_anterior, sueldo_nuevo)
+            VALUES (@p_id_mesero, @v_sueldo_anterior, @p_sueldo);
     COMMIT;
 
     SELECT @p_id_mesero AS id_mesero;
@@ -1031,11 +1054,15 @@ CREATE OR ALTER PROCEDURE personal.sp_registrar_asistencia
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'gerente'
     BEGIN
         RAISERROR('Solo el gerente puede hacer esto.', 16, 1);
@@ -1052,8 +1079,7 @@ BEGIN
         UPDATE personal.asistencia
         SET tipo = @p_tipo,
             motivo = @p_motivo,
-            estado_permiso = NULL,
-            id_gerente = @v_yo_gerente
+            estado_permiso = NULL
         WHERE id_mesero = @p_id_mesero AND fecha = @p_fecha;
 
         -- Si el gerente lo marca como permiso, queda aprobado
@@ -1063,8 +1089,8 @@ BEGIN
     END
     ELSE
     BEGIN
-        INSERT INTO personal.asistencia (id_mesero, fecha, tipo, motivo, id_gerente)
-        VALUES (@p_id_mesero, @p_fecha, @p_tipo, @p_motivo, @v_yo_gerente);
+        INSERT INTO personal.asistencia (id_mesero, fecha, tipo, motivo)
+        VALUES (@p_id_mesero, @p_fecha, @p_tipo, @p_motivo);
 
         IF @p_tipo = 'permiso'
             UPDATE personal.asistencia SET estado_permiso = 'aprobado'
@@ -1080,11 +1106,15 @@ CREATE OR ALTER PROCEDURE personal.sp_solicitar_permiso
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'mesero'
     BEGIN
         RAISERROR('Solo un mesero puede hacer esto.', 16, 1);
@@ -1116,11 +1146,15 @@ CREATE OR ALTER PROCEDURE personal.sp_mis_permisos
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'mesero'
     BEGIN
         RAISERROR('Solo un mesero puede hacer esto.', 16, 1);
@@ -1141,11 +1175,15 @@ CREATE OR ALTER PROCEDURE personal.sp_resolver_permiso
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'gerente'
     BEGIN
         RAISERROR('Solo el gerente puede hacer esto.', 16, 1);
@@ -1159,10 +1197,10 @@ BEGIN
     END
 
     IF @p_aprobar = 1
-        UPDATE personal.asistencia SET estado_permiso = 'aprobado', id_gerente = @v_yo_gerente
+        UPDATE personal.asistencia SET estado_permiso = 'aprobado'
         WHERE id_asistencia = @p_id_asistencia;
     ELSE
-        UPDATE personal.asistencia SET estado_permiso = 'rechazado', id_gerente = @v_yo_gerente
+        UPDATE personal.asistencia SET estado_permiso = 'rechazado'
         WHERE id_asistencia = @p_id_asistencia;
 END;
 GO
@@ -1177,11 +1215,15 @@ CREATE OR ALTER PROCEDURE menu.sp_crear_menu
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'gerente'
     BEGIN
         RAISERROR('Solo el gerente puede hacer esto.', 16, 1);
@@ -1199,11 +1241,15 @@ CREATE OR ALTER PROCEDURE menu.sp_resolver_menu
 AS
 BEGIN
     SET NOCOUNT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'gerente'
     BEGIN
         RAISERROR('Solo el gerente puede hacer esto.', 16, 1);
@@ -1217,11 +1263,11 @@ BEGIN
 
     IF @p_aprobar = 1
         UPDATE menu.menu
-        SET estado = 'aprobado', vigente_desde = CAST(GETDATE() AS DATE), id_gerente = @v_yo_gerente
+        SET estado = 'aprobado', vigente_desde = CAST(GETDATE() AS DATE)
         WHERE id_menu = @p_id_menu;
     ELSE
         UPDATE menu.menu
-        SET estado = 'rechazado', vigente_desde = NULL, id_gerente = @v_yo_gerente
+        SET estado = 'rechazado', vigente_desde = NULL
         WHERE id_menu = @p_id_menu;
 END;
 GO
@@ -1239,11 +1285,15 @@ AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'gerente'
     BEGIN
         RAISERROR('Solo el gerente puede hacer esto.', 16, 1);
@@ -1284,8 +1334,8 @@ BEGIN
         WHERE id_platillo = @p_id_platillo;
 
         IF @v_precio_anterior <> @p_precio
-            INSERT INTO menu.historial_precio (id_platillo, precio_anterior, precio_nuevo, id_gerente)
-            VALUES (@p_id_platillo, @v_precio_anterior, @p_precio, @v_yo_gerente);
+            INSERT INTO menu.historial_precio (id_platillo, precio_anterior, precio_nuevo)
+            VALUES (@p_id_platillo, @v_precio_anterior, @p_precio);
     COMMIT;
 
     SELECT @p_id_platillo AS id_platillo;
@@ -1302,29 +1352,30 @@ AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
-    -- ¿Quién está llamando? (el USER de la base se llama igual que el LOGIN)
+    -- ¿Quién está llamando? El USER de la base se llama igual que su LOGIN,
+    -- y ese nombre está en login_sql del gerente, del mesero o del cliente.
     DECLARE @v_rol VARCHAR(10), @v_yo_mesero INT, @v_yo_cliente INT, @v_yo_gerente INT;
-    SELECT @v_rol = rol, @v_yo_mesero = id_mesero, @v_yo_cliente = id_cliente, @v_yo_gerente = id_gerente
-    FROM seguridad.usuario
-    WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_mesero = id_mesero FROM personal.mesero WHERE login_sql = USER_NAME() AND activo = 1;
+    SELECT @v_yo_cliente = id_cliente FROM reservaciones.cliente WHERE login_sql = USER_NAME();
+    SELECT @v_yo_gerente = id_gerente FROM personal.gerente WHERE login_sql = USER_NAME();
+    IF @v_yo_mesero IS NOT NULL SET @v_rol = 'mesero';
+    IF @v_yo_cliente IS NOT NULL SET @v_rol = 'cliente';
+    IF @v_yo_gerente IS NOT NULL SET @v_rol = 'gerente';
     IF @v_rol IS NULL OR @v_rol <> 'gerente'
     BEGIN
         RAISERROR('Solo el gerente puede hacer esto.', 16, 1);
         RETURN;
     END
-    DECLARE @v_num INT, @v_efectivo DECIMAL(10,2), @v_tarjeta DECIMAL(10,2);
-    DECLARE @v_propinas DECIMAL(10,2), @v_corte INT;
+    DECLARE @v_num INT, @v_corte INT;
 
-    IF EXISTS (SELECT * FROM pedidos.corte_caja WHERE fecha = CAST(GETDATE() AS DATE))
+    IF EXISTS (SELECT * FROM pedidos.corte_caja
+               WHERE CAST(cerrado_en AS DATE) = CAST(GETDATE() AS DATE))
     BEGIN
         RAISERROR('Ya se hizo el corte de caja de hoy.', 16, 1);
         RETURN;
     END
 
-    SELECT @v_num = num_ordenes, @v_efectivo = total_efectivo,
-           @v_tarjeta = total_tarjeta, @v_propinas = total_propinas
-    FROM pedidos.vw_corte_dia;
-
+    SELECT @v_num = COUNT(*) FROM pedidos.cuenta WHERE id_corte IS NULL;
     IF @v_num = 0
     BEGIN
         RAISERROR('No hay cuentas cobradas pendientes de corte.', 16, 1);
@@ -1332,16 +1383,13 @@ BEGIN
     END
 
     BEGIN TRAN;
-        INSERT INTO pedidos.corte_caja (fecha, id_gerente, total_efectivo, total_tarjeta,
-                                        total_propinas, num_ordenes)
-        VALUES (CAST(GETDATE() AS DATE), @v_yo_gerente, @v_efectivo, @v_tarjeta,
-                @v_propinas, @v_num);
+        INSERT INTO pedidos.corte_caja (id_gerente) VALUES (@v_yo_gerente);
         SET @v_corte = SCOPE_IDENTITY();
 
         -- Las cuentas cobradas sin corte quedan dentro de este corte
         UPDATE pedidos.cuenta SET id_corte = @v_corte WHERE id_corte IS NULL;
 
-        -- Si alguien cobró mientras se hacía el corte, los totales ya no cuadran: se deshace
+        -- Si alguien cobró mientras se hacía el corte, ya no cuadra: se deshace
         IF (SELECT COUNT(*) FROM pedidos.cuenta WHERE id_corte = @v_corte) <> @v_num
         BEGIN
             ROLLBACK;
@@ -1350,6 +1398,7 @@ BEGIN
         END
     COMMIT;
 
+    -- Los totales del corte se suman de sus cuentas (vista pedidos.vw_cortes)
     SELECT * FROM pedidos.vw_cortes WHERE id_corte = @v_corte;
 END;
 GO

@@ -170,7 +170,7 @@ GO
 -- y leen el menú aprobado. No pueden leer ni escribir tablas directamente.
 GRANT EXECUTE ON seguridad.sp_mi_usuario TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_mesas_mesero TO leo, amaury, gigi, lupita, lionel;
-GRANT EXECUTE ON reservaciones.sp_reservacion_hoy TO leo, amaury, gigi, lupita, lionel;
+GRANT EXECUTE ON reservaciones.sp_reservaciones_hoy TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_abrir_mesa TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_orden_de_mesa TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_agregar_platillo TO leo, amaury, gigi, lupita, lionel;
@@ -197,7 +197,6 @@ GRANT EXECUTE ON pedidos.sp_cancelar_orden TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_cobrar TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_solicitar_factura TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_mis_consumos TO ana, carlos, sofia;
-GRANT EXECUTE ON reservaciones.sp_mesas_disponibles TO ana, carlos, sofia;
 GRANT EXECUTE ON reservaciones.sp_crear_reservacion TO ana, carlos, sofia;
 GRANT EXECUTE ON reservaciones.sp_cancelar_reservacion TO ana, carlos, sofia;
 GRANT EXECUTE ON reservaciones.sp_mis_reservaciones TO ana, carlos, sofia;

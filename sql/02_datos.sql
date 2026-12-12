@@ -12,44 +12,42 @@ GO
 -- ------------------------------------------------------------
 -- personal
 -- ------------------------------------------------------------
-INSERT INTO personal.zona (nombre) VALUES
-('1'), ('2'), ('3'), ('4'), ('Terraza');          -- id_zona 1, 2, 3, 4, 5
+-- login_sql = nombre del LOGIN de SQL Server que se crea en 05_usuarios.sql
+INSERT INTO personal.gerente (nombre, apellido, sucursal, sueldo, login_sql) VALUES
+('Rosa', 'Hernández', 'Matriz', 28000.00, 'gerente');
 
-INSERT INTO personal.gerente (nombre, apellido, sucursal, sueldo) VALUES
-('Rosa', 'Hernández', 'Matriz', 28000.00);
-
-INSERT INTO personal.mesero (nombre, apellido, id_zona, sueldo) VALUES
-('Leo',    'Flores',  3, 9500.00),
-('Amaury', 'Tristan', 5, 9800.00),
-('Gigi',   'Normica', 2, 9500.00),
-('Lupita', 'Tiktok',  4, 9200.00),
-('Lionel', 'Messi',   1, 9500.00);
+INSERT INTO personal.mesero (nombre, apellido, zona, sueldo, login_sql) VALUES
+('Leo',    'Flores',  '3',       9500.00, 'leo'),
+('Amaury', 'Tristan', 'Terraza', 9800.00, 'amaury'),
+('Gigi',   'Normica', '2',       9500.00, 'gigi'),
+('Lupita', 'Tiktok',  '4',       9200.00, 'lupita'),
+('Lionel', 'Messi',   '1',       9500.00, 'lionel');
 
 -- Asistencias de la semana (para los reportes de faltas y permisos)
-INSERT INTO personal.asistencia (id_mesero, fecha, tipo, motivo, estado_permiso, id_gerente) VALUES
-(1, '20261201', 'asistio', NULL, NULL, NULL),
-(2, '20261201', 'asistio', NULL, NULL, NULL),
-(3, '20261201', 'retardo', 'Llegó 25 minutos tarde', NULL, NULL),
-(4, '20261201', 'asistio', NULL, NULL, NULL),
-(5, '20261201', 'asistio', NULL, NULL, NULL),
-(1, '20261202', 'asistio', NULL, NULL, NULL),
-(2, '20261202', 'falta',   'No avisó', NULL, NULL),
-(3, '20261202', 'asistio', NULL, NULL, NULL),
-(4, '20261202', 'permiso', 'Cita médica', 'aprobado', 1),
-(5, '20261202', 'asistio', NULL, NULL, NULL),
-(1, '20261203', 'falta',   'Enfermedad', NULL, NULL),
-(2, '20261203', 'asistio', NULL, NULL, NULL),
-(3, '20261203', 'asistio', NULL, NULL, NULL),
-(4, '20261203', 'asistio', NULL, NULL, NULL),
-(5, '20261203', 'retardo', 'Tráfico', NULL, NULL),
-(3, '20261220', 'permiso', 'Graduación de mi hermana', 'pendiente', NULL);
+INSERT INTO personal.asistencia (id_mesero, fecha, tipo, motivo, estado_permiso) VALUES
+(1, '20261201', 'asistio', NULL, NULL),
+(2, '20261201', 'asistio', NULL, NULL),
+(3, '20261201', 'retardo', 'Llegó 25 minutos tarde', NULL),
+(4, '20261201', 'asistio', NULL, NULL),
+(5, '20261201', 'asistio', NULL, NULL),
+(1, '20261202', 'asistio', NULL, NULL),
+(2, '20261202', 'falta',   'No avisó', NULL),
+(3, '20261202', 'asistio', NULL, NULL),
+(4, '20261202', 'permiso', 'Cita médica', 'aprobado'),
+(5, '20261202', 'asistio', NULL, NULL),
+(1, '20261203', 'falta',   'Enfermedad', NULL),
+(2, '20261203', 'asistio', NULL, NULL),
+(3, '20261203', 'asistio', NULL, NULL),
+(4, '20261203', 'asistio', NULL, NULL),
+(5, '20261203', 'retardo', 'Tráfico', NULL),
+(3, '20261220', 'permiso', 'Graduación de mi hermana', 'pendiente');
 
 -- ------------------------------------------------------------
 -- menu
 -- ------------------------------------------------------------
-INSERT INTO menu.menu (nombre, estado, vigente_desde, id_gerente) VALUES
-('Menú Principal', 'aprobado', '20261101', 1),
-('Menú Navideño',  'borrador', NULL, NULL);       -- pendiente de que el gerente lo apruebe
+INSERT INTO menu.menu (nombre, estado, vigente_desde) VALUES
+('Menú Principal', 'aprobado', '20261101'),
+('Menú Navideño',  'borrador', NULL);       -- pendiente de que el gerente lo apruebe
 
 INSERT INTO menu.platillo (id_menu, categoria, nombre, descripcion, precio) VALUES
 -- Entradas & Botanas
@@ -84,29 +82,30 @@ INSERT INTO menu.platillo (id_menu, categoria, nombre, descripcion, precio) VALU
 (2, 'Bebidas', 'Ponche de Frutas', 'Ponche caliente de tejocote, guayaba, caña y canela.', 45.00);
 
 -- El Café Americano subió de precio el 1 de diciembre
-INSERT INTO menu.historial_precio (id_platillo, precio_anterior, precio_nuevo, fecha, id_gerente) VALUES
-(21, 30.00, 35.00, '20261201 09:00', 1);
+INSERT INTO menu.historial_precio (id_platillo, precio_anterior, precio_nuevo, fecha) VALUES
+(21, 30.00, 35.00, '20261201 09:00');
 
 -- ------------------------------------------------------------
 -- reservaciones
 -- ------------------------------------------------------------
-INSERT INTO reservaciones.cliente (nombre, apellido, telefono, email, rfc, razon_social, regimen_fiscal, cp_fiscal) VALUES
-('Ana',    'López',    '8112345678', 'ana.lopez@correo.com',    'LOPA900101AB1', 'Ana López Pérez', '612', '64000'),
-('Carlos', 'Martínez', '8187654321', 'carlos.mtz@correo.com',   NULL, NULL, NULL, NULL),
-('Sofía',  'Garza',    '8111122233', 'sofia.garza@correo.com',  NULL, NULL, NULL, NULL);
+INSERT INTO reservaciones.cliente (nombre, apellido, telefono, email, rfc, razon_social, regimen_fiscal, cp_fiscal, login_sql) VALUES
+('Ana',    'López',    '8112345678', 'ana.lopez@correo.com',    'LOPA900101AB1', 'Ana López Pérez', '612', '64000', 'ana'),
+('Carlos', 'Martínez', '8187654321', 'carlos.mtz@correo.com',   NULL, NULL, NULL, NULL, 'carlos'),
+('Sofía',  'Garza',    '8111122233', 'sofia.garza@correo.com',  NULL, NULL, NULL, NULL, 'sofia');
 
 -- 20 mesas (id_mesa = número de mesa)
-INSERT INTO reservaciones.mesa (numero_mesa, id_zona, capacidad) VALUES
-(1, 1, 4),  (2, 5, 6),  (3, 1, 4),  (4, 5, 2),  (5, 2, 4),
-(6, 1, 4),  (7, 2, 10), (8, 2, 4),  (9, 5, 4),  (10, 1, 6),
-(11, 3, 4), (12, 5, 2), (13, 3, 6), (14, 3, 4), (15, 5, 2),
-(16, 3, 4), (17, 4, 4), (18, 4, 4), (19, 4, 4), (20, 4, 4);
+INSERT INTO reservaciones.mesa (numero_mesa, zona, capacidad) VALUES
+(1, '1', 4),        (2, 'Terraza', 6),  (3, '1', 4),        (4, 'Terraza', 2),  (5, '2', 4),
+(6, '1', 4),        (7, '2', 10),       (8, '2', 4),        (9, 'Terraza', 4),  (10, '1', 6),
+(11, '3', 4),       (12, 'Terraza', 2), (13, '3', 6),       (14, '3', 4),       (15, 'Terraza', 2),
+(16, '3', 4),       (17, '4', 4),       (18, '4', 4),       (19, '4', 4),       (20, '4', 4);
 
-INSERT INTO reservaciones.reservacion (id_cliente, id_mesa, fecha_hora, num_personas, estado, creada) VALUES
-(1, 2,  '20261205 15:30', 4, 'cumplida',   '20261201 10:00'),
-(3, 9,  '20261206 21:00', 2, 'cancelada',  '20261203 18:20'),
-(2, 10, '20261219 20:00', 6, 'confirmada', '20261207 11:00'),
-(3, 4,  '20261224 21:00', 2, 'confirmada', '20261207 12:30');
+-- La mesa se elige cuando el cliente llega (por eso la reservación no tiene mesa)
+INSERT INTO reservaciones.reservacion (id_cliente, fecha_hora, num_personas, estado, creada) VALUES
+(1, '20261205 15:30', 4, 'cumplida',   '20261201 10:00'),
+(3, '20261206 21:00', 2, 'cancelada',  '20261203 18:20'),
+(2, '20261219 20:00', 6, 'confirmada', '20261207 11:00'),
+(3, '20261224 21:00', 2, 'confirmada', '20261207 12:30');
 
 -- ------------------------------------------------------------
 -- pedidos
@@ -123,7 +122,7 @@ INSERT INTO pedidos.orden (id_orden, id_mesa, id_mesero, id_cliente, num_persona
 INSERT INTO pedidos.orden (id_orden, id_mesa, id_mesero, id_cliente, num_personas, origen, estado, fecha) VALUES (6, 6, 5, NULL, 4, 'mesero', 'pagada', '20261206 19:40');
 SET IDENTITY_INSERT pedidos.orden OFF;
 
-INSERT INTO pedidos.detalle_orden (id_orden, id_platillo, cantidad, precio_unitario) VALUES
+INSERT INTO pedidos.contiene (id_orden, id_platillo, cantidad, precio_unitario) VALUES
 (1, 8, 1, 170.00),
 (1, 10, 1, 165.00),
 (1, 17, 2, 35.00),
@@ -149,34 +148,26 @@ INSERT INTO pedidos.detalle_orden (id_orden, id_platillo, cantidad, precio_unita
 (6, 19, 4, 45.00);
 
 SET IDENTITY_INSERT pedidos.cuenta ON;
-INSERT INTO pedidos.cuenta (id_cuenta, id_orden, subtotal, descuento_pct, monto_descuento, propina_pct, monto_propina, total, fecha) VALUES (1, 1, 405.00, 0, 0.00, 10, 40.50, 445.50, '20261205 14:10');
-INSERT INTO pedidos.cuenta (id_cuenta, id_orden, subtotal, descuento_pct, monto_descuento, propina_pct, monto_propina, total, fecha) VALUES (2, 2, 875.00, 0, 0.00, 15, 131.25, 1006.25, '20261205 15:30');
-INSERT INTO pedidos.cuenta (id_cuenta, id_orden, subtotal, descuento_pct, monto_descuento, propina_pct, monto_propina, total, fecha) VALUES (3, 3, 660.00, 5, 33.00, 10, 66.00, 693.00, '20261205 20:05');
-INSERT INTO pedidos.cuenta (id_cuenta, id_orden, subtotal, descuento_pct, monto_descuento, propina_pct, monto_propina, total, fecha) VALUES (4, 4, 1005.00, 0, 0.00, 10, 100.50, 1105.50, '20261206 13:45');
-INSERT INTO pedidos.cuenta (id_cuenta, id_orden, subtotal, descuento_pct, monto_descuento, propina_pct, monto_propina, total, fecha) VALUES (5, 5, 400.00, 10, 40.00, 15, 60.00, 420.00, '20261206 14:20');
-INSERT INTO pedidos.cuenta (id_cuenta, id_orden, subtotal, descuento_pct, monto_descuento, propina_pct, monto_propina, total, fecha) VALUES (6, 6, 820.00, 0, 0.00, 20, 164.00, 984.00, '20261206 19:40');
+INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (1, 1, 0, 10, '20261205 14:10');
+INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (2, 2, 0, 15, '20261205 15:30');
+INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (3, 3, 5, 10, '20261205 20:05');
+INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (4, 4, 0, 10, '20261206 13:45');
+INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (5, 5, 10, 15, '20261206 14:20');
+INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (6, 6, 0, 20, '20261206 19:40');
 SET IDENTITY_INSERT pedidos.cuenta OFF;
 
-INSERT INTO pedidos.pago (id_cuenta, id_forma_pago, monto, recibido, ultimos4, fecha) VALUES
-(1, 1, 445.50, 500.00, NULL, '20261205 14:10'),
-(2, 2, 1006.25, NULL, '5512', '20261205 15:30'),
-(3, 1, 693.00, 700.00, NULL, '20261205 20:05'),
-(4, 2, 1105.50, NULL, '0937', '20261206 13:45'),
-(5, 2, 420.00, NULL, '5512', '20261206 14:20'),
-(6, 1, 984.00, 1000.00, NULL, '20261206 19:40');
+INSERT INTO pedidos.pago (id_cuenta, id_forma_pago, recibido, ultimos4) VALUES
+(1, 1, 500.00, NULL),
+(2, 2, NULL, '5512'),
+(3, 1, 700.00, NULL),
+(4, 2, NULL, '0937'),
+(5, 2, NULL, '5512'),
+(6, 1, 1000.00, NULL);
 
-INSERT INTO pedidos.comprobante (id_cuenta, tipo, folio, rfc, razon_social, uso_cfdi, fecha) VALUES
-(1, 'recibo', 'R-1', NULL, NULL, NULL, '20261205 14:10'),
-(2, 'recibo', 'R-2', NULL, NULL, NULL, '20261205 15:30'),
-(3, 'recibo', 'R-3', NULL, NULL, NULL, '20261205 20:05'),
-(4, 'recibo', 'R-4', NULL, NULL, NULL, '20261206 13:45'),
-(5, 'recibo', 'R-5', NULL, NULL, NULL, '20261206 14:20'),
-(6, 'recibo', 'R-6', NULL, NULL, NULL, '20261206 19:40');
-
-
--- Ana pidió factura de su consumo del 5 de diciembre
-INSERT INTO pedidos.comprobante (id_cuenta, tipo, folio, rfc, razon_social, uso_cfdi, fecha) VALUES
-(2, 'factura', 'F-2', 'LOPA900101AB1', 'Ana López Pérez', 'G03', '20261205 15:40');
+-- Ana pidió factura de su consumo del 5 de diciembre (cuenta 2).
+-- El RFC y la razón social se leen de su registro de cliente.
+INSERT INTO pedidos.factura (id_cuenta, uso_cfdi, fecha) VALUES
+(2, 'G03', '20261205 15:40');
 
 -- Dos mesas ocupadas ahorita (órdenes abiertas de hoy)
 SET IDENTITY_INSERT pedidos.orden ON;
@@ -184,32 +175,19 @@ INSERT INTO pedidos.orden (id_orden, id_mesa, id_mesero, id_cliente, num_persona
 INSERT INTO pedidos.orden (id_orden, id_mesa, id_mesero, id_cliente, num_personas, origen, estado, fecha) VALUES (8, 11, 1, NULL, 2, 'mesero', 'abierta', GETDATE());
 SET IDENTITY_INSERT pedidos.orden OFF;
 
-INSERT INTO pedidos.detalle_orden (id_orden, id_platillo, cantidad, precio_unitario) VALUES
+INSERT INTO pedidos.contiene (id_orden, id_platillo, cantidad, precio_unitario) VALUES
 (7, 2, 1, 165.00),
 (7, 20, 3, 50.00),
 (8, 12, 1, 175.00),
 (8, 23, 2, 55.00);
 
--- ------------------------------------------------------------
--- seguridad: liga cada login (script 05) con su persona
--- ------------------------------------------------------------
-INSERT INTO seguridad.usuario (login_sql, rol, id_gerente, id_mesero, id_cliente) VALUES
-('admin',   'admin',   NULL, NULL, NULL),
-('gerente', 'gerente', 1,    NULL, NULL),
-('leo',     'mesero',  NULL, 1,    NULL),
-('amaury',  'mesero',  NULL, 2,    NULL),
-('gigi',    'mesero',  NULL, 3,    NULL),
-('lupita',  'mesero',  NULL, 4,    NULL),
-('lionel',  'mesero',  NULL, 5,    NULL),
-('ana',     'cliente', NULL, NULL, 1),
-('carlos',  'cliente', NULL, NULL, 2),
-('sofia',   'cliente', NULL, NULL, 3);
 GO
 
 -- Revisar
-SELECT * FROM personal.zona;
+SELECT * FROM personal.gerente;
 SELECT * FROM personal.mesero;
 SELECT * FROM menu.platillo;
 SELECT * FROM reservaciones.mesa;
 SELECT * FROM pedidos.cuenta;
-SELECT * FROM seguridad.usuario;
+SELECT * FROM pedidos.pago;
+SELECT * FROM reservaciones.cliente;

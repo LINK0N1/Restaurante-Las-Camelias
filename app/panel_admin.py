@@ -49,104 +49,103 @@ class PanelAdmin(ctk.CTkFrame):
                     accion, detalle[:500], self.db.usuario)
 
     # ------------------------- USUARIOS -------------------------
+    def lista_usuarios(self):
+        """Cada persona guarda su login en login_sql; el rol depende de la tabla donde está.
+        Si el login está habilitado lo dice SQL Server (sys.server_principals)."""
+        estado = ("(SELECT SP.is_disabled FROM sys.server_principals AS SP "
+                  "WHERE SP.name = T.login_sql COLLATE DATABASE_DEFAULT) AS deshabilitado")
+        us = []
+        for rol, tabla_sql in (("gerente", "personal.gerente"), ("mesero", "personal.mesero"),
+                               ("cliente", "reservaciones.cliente")):
+            for r in self.db.query(f"SELECT T.login_sql, T.nombre + ' ' + T.apellido AS persona, {estado} "
+                                   f"FROM {tabla_sql} AS T WHERE T.login_sql IS NOT NULL ORDER BY T.login_sql"):
+                us.append((r.login_sql, rol, r.persona, r.deshabilitado))
+        return us
+
     def usuarios(self, s):
         head = ctk.CTkFrame(s, fg_color="transparent")
         head.pack(fill="x")
         titulo(head, "Usuarios").pack(side="left")
         boton(head, "+ Nuevo usuario", lambda: NuevoUsuario(self)).pack(side="right")
-        ctk.CTkLabel(s, text="Cada usuario es un LOGIN de SQL Server con su USER en la base y los permisos "
-                             "de su rol.", text_color=MUTED).pack(anchor="w", pady=(0, 10))
-        us = self.db.query(
-            "SELECT U.login_sql, U.rol, U.activo, U.creado, "
-            "ISNULL((SELECT G.nombre + ' ' + G.apellido FROM personal.gerente AS G WHERE G.id_gerente = U.id_gerente), "
-            "ISNULL((SELECT M.nombre + ' ' + M.apellido FROM personal.mesero AS M WHERE M.id_mesero = U.id_mesero), "
-            "ISNULL((SELECT C.nombre + ' ' + C.apellido FROM reservaciones.cliente AS C "
-            "WHERE C.id_cliente = U.id_cliente), ''))) AS persona "
-            "FROM seguridad.usuario AS U ORDER BY U.rol, U.login_sql")
-        filas = [[u.login_sql, u.rol.capitalize(), u.persona, fmt_fecha(u.creado, False),
-                  "Habilitado" if u.activo else "Deshabilitado"] for u in us]
+        ctk.CTkLabel(s, text="Cada usuario es un LOGIN de SQL Server con su USER en la base y los permisos de su rol. "
+                             "Los administradores (sysadmin) no aparecen aquí.", text_color=MUTED,
+                     wraplength=900, justify="left").pack(anchor="w", pady=(0, 10))
+        us = self.lista_usuarios()
+        filas = [[u[0], u[1].capitalize(), u[2], "Sin login en SQL Server" if u[3] is None else
+                  ("Deshabilitado" if u[3] else "Habilitado")] for u in us]
 
         def acciones(i):
-            u = us[i]
-            if u.login_sql == self.db.usuario:
-                return [("Contraseña", lambda u=u: self.cambiar_clave(u), False)]
-            return [("Deshabilitar" if u.activo else "Habilitar", lambda u=u: self.habilitar(u), not u.activo),
-                    ("Contraseña", lambda u=u: self.cambiar_clave(u), False)]
-        tabla(s, [("Usuario", 120, "w"), ("Rol", 80, "w"), ("Persona", 200, "w"), ("Alta", 90, "w"),
-                  ("Estado", 110, "w")], filas, acciones,
-              resaltar=lambda i: None if us[i].activo else "rojo").pack(fill="x")
+            login, _, _, desh = us[i]
+            if desh is None:
+                return []
+            return [("Habilitar" if desh else "Deshabilitar", lambda: self.habilitar(login, desh), bool(desh)),
+                    ("Contraseña", lambda: self.cambiar_clave(login), False)]
+        tabla(s, [("Usuario", 120, "w"), ("Rol", 80, "w"), ("Persona", 220, "w"), ("Estado", 150, "w")],
+              filas, acciones, resaltar=lambda i: "rojo" if us[i][3] else None).pack(fill="x")
 
-    def habilitar(self, u):
-        accion = "DISABLE" if u.activo else "ENABLE"
-        texto = "deshabilitar" if u.activo else "habilitar"
-        if not messagebox.askyesno("Usuario", f"¿Seguro que quieres {texto} a «{u.login_sql}»?"):
+    def habilitar(self, login, deshabilitado):
+        accion = "ENABLE" if deshabilitado else "DISABLE"
+        texto = "habilitar" if deshabilitado else "deshabilitar"
+        if not messagebox.askyesno("Usuario", f"¿Seguro que quieres {texto} a «{login}»?"):
             return
         try:
-            self.db.run(f"ALTER LOGIN [{u.login_sql}] {accion}")
-            self.db.run("UPDATE seguridad.usuario SET activo = ? WHERE login_sql = ?",
-                        0 if u.activo else 1, u.login_sql)
-            self.bitacora_add("DESHABILITAR" if u.activo else "HABILITAR", u.login_sql)
+            self.db.run(f"ALTER LOGIN [{login}] {accion}")
+            self.bitacora_add("HABILITAR" if deshabilitado else "DESHABILITAR", login)
         except pyodbc.Error as e:
             messagebox.showerror("Error", err_msg(e))
         self.ir("Usuarios")
 
-    def cambiar_clave(self, u):
+    def cambiar_clave(self, login):
         def ok(d):
             if len(d["clave"]) < 8:
                 return "La contraseña debe tener al menos 8 caracteres."
             if d["clave"] != d["clave2"]:
                 return "Las contraseñas no coinciden."
             try:
-                self.db.run(f"ALTER LOGIN [{u.login_sql}] WITH PASSWORD = '{comillas(d['clave'])}'")
-                self.bitacora_add("CONTRASEÑA", u.login_sql)
+                self.db.run(f"ALTER LOGIN [{login}] WITH PASSWORD = '{comillas(d['clave'])}'")
+                self.bitacora_add("CONTRASEÑA", login)
             except pyodbc.Error as e:
                 return err_msg(e)
-            messagebox.showinfo("Listo", f"Se cambió la contraseña de «{u.login_sql}».")
+            messagebox.showinfo("Listo", f"Se cambió la contraseña de «{login}».")
             return None
-        FormDialog(self, f"Contraseña de {u.login_sql}", [
+        FormDialog(self, f"Contraseña de {login}", [
             dict(k="clave", label="Nueva contraseña", tipo="clave"),
             dict(k="clave2", label="Repítela", tipo="clave")], ok)
 
-    def crear_usuario(self, login, clave, rol, id_gerente, id_mesero, cliente):
+    def crear_usuario(self, login, clave, rol, id_persona, cliente):
         """Mismos pasos que el documento de la maestra: CREATE LOGIN -> CREATE USER -> GRANT.
-        Regresa un texto de error o None."""
+        Después se guarda el login en la persona (login_sql). Regresa un texto de error o None."""
+        if login in [u[0] for u in self.lista_usuarios()]:
+            return f"El usuario «{login}» ya lo tiene otra persona."
         hecho = []
         try:
-            if cliente:     # cliente nuevo: primero su registro en la tabla de clientes
-                r = self.db.query(
-                    "SET NOCOUNT ON; "
-                    "INSERT INTO reservaciones.cliente (nombre, apellido, telefono, email) VALUES (?, ?, ?, ?); "
-                    "SELECT CAST(SCOPE_IDENTITY() AS INT) AS id_cliente;", *cliente)
-                cliente_id = r[0][0]
-                hecho.append(("cliente", cliente_id))
-            else:
-                cliente_id = None
             # 1. LOGIN a nivel servidor
             self.db.run(f"CREATE LOGIN [{login}] WITH PASSWORD = '{comillas(clave)}', "
                         f"DEFAULT_DATABASE = [{BASE}], CHECK_POLICY = ON, CHECK_EXPIRATION = OFF")
-            hecho.append(("login", login))
+            hecho.append("login")
             if rol == "admin":
                 self.db.run(f"ALTER SERVER ROLE sysadmin ADD MEMBER [{login}]")
             else:
                 # 2. USER dentro de la base   3. GRANT según el rol
                 self.db.run(f"CREATE USER [{login}] FOR LOGIN [{login}]")
-                hecho.append(("user", login))
+                hecho.append("user")
                 for g in PERMISOS[rol]:
                     self.db.run(g.format(u=f"[{login}]"))
-            self.db.run("INSERT INTO seguridad.usuario (login_sql, rol, id_gerente, id_mesero, id_cliente) "
-                        "VALUES (?, ?, ?, ?, ?)", login, rol, id_gerente, id_mesero, cliente_id)
+            # 4. Ligar el login con su persona
+            if rol == "mesero":
+                self.db.run("UPDATE personal.mesero SET login_sql = ? WHERE id_mesero = ?", login, id_persona)
+            elif rol == "gerente":
+                self.db.run("UPDATE personal.gerente SET login_sql = ? WHERE id_gerente = ?", login, id_persona)
+            elif rol == "cliente":
+                self.db.run("INSERT INTO reservaciones.cliente (nombre, apellido, telefono, email, login_sql) "
+                            "VALUES (?, ?, ?, ?, ?)", *cliente, login)
             self.bitacora_add("CREAR_USUARIO", f"{login} ({rol})")
             return None
         except pyodbc.Error as e:
             # Si algo falló a la mitad, se deshace lo que sí se alcanzó a crear
-            for tipo, valor in reversed(hecho):
+            for paso in reversed(hecho):
                 try:
-                    if tipo == "user":
-                        self.db.run(f"DROP USER [{valor}]")
-                    elif tipo == "login":
-                        self.db.run(f"DROP LOGIN [{valor}]")
-                    elif tipo == "cliente":
-                        self.db.run("DELETE FROM reservaciones.cliente WHERE id_cliente = ?", valor)
+                    self.db.run(f"DROP USER [{login}]" if paso == "user" else f"DROP LOGIN [{login}]")
                 except pyodbc.Error:
                     pass
             return err_msg(e)
@@ -269,13 +268,11 @@ class NuevoUsuario(ctk.CTkToplevel):
         if rol == "mesero":
             self.personas = self.db.query(
                 "SELECT id_mesero AS id, nombre + ' ' + apellido AS nombre FROM personal.mesero "
-                "WHERE activo = 1 AND id_mesero NOT IN (SELECT id_mesero FROM seguridad.usuario "
-                "WHERE id_mesero IS NOT NULL) ORDER BY nombre")
+                "WHERE activo = 1 AND login_sql IS NULL ORDER BY nombre")
         elif rol == "gerente":
             self.personas = self.db.query(
                 "SELECT id_gerente AS id, nombre + ' ' + apellido AS nombre FROM personal.gerente "
-                "WHERE id_gerente NOT IN (SELECT id_gerente FROM seguridad.usuario "
-                "WHERE id_gerente IS NOT NULL) ORDER BY nombre")
+                "WHERE login_sql IS NULL ORDER BY nombre")
         if rol in ("mesero", "gerente"):
             ctk.CTkLabel(self.extra, text=f"¿Qué {rol} va a usar este usuario?", text_color=MUTED).pack(anchor="w")
             nombres = [p.nombre for p in self.personas] or [f"(todos los {rol}s ya tienen usuario)"]
@@ -304,19 +301,17 @@ class NuevoUsuario(ctk.CTkToplevel):
                                            "números o _ (3 a 30).")
         if len(clave) < 8:
             return self.err.configure(text="La contraseña debe tener al menos 8 caracteres.")
-        id_gerente = id_mesero = cliente = None
+        id_persona = cliente = None
         if self.rol in ("mesero", "gerente"):
             if not self.personas:
                 return self.err.configure(text=f"No hay {self.rol}s sin usuario.")
-            elegido = self.personas[[p.nombre for p in self.personas].index(self.combo.get())].id
-            id_mesero = elegido if self.rol == "mesero" else None
-            id_gerente = elegido if self.rol == "gerente" else None
+            id_persona = self.personas[[p.nombre for p in self.personas].index(self.combo.get())].id
         elif self.rol == "cliente":
             v = {k: e.get().strip() for k, e in self.cli.items()}
             if not v["nombre"] or not v["apellido"] or not v["email"]:
                 return self.err.configure(text="Nombre, apellido y correo son obligatorios.")
             cliente = (v["nombre"], v["apellido"], v["telefono"] or None, v["email"])
-        error = self.panel.crear_usuario(login, clave, self.rol, id_gerente, id_mesero, cliente)
+        error = self.panel.crear_usuario(login, clave, self.rol, id_persona, cliente)
         if error:
             return self.err.configure(text=error)
         messagebox.showinfo("Usuario creado", f"«{login}» ya puede iniciar sesión.")

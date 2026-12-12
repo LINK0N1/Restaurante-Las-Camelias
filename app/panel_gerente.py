@@ -13,6 +13,7 @@ from ui import (CARD, F, INK, MUTED, Chips, FormDialog, TopBar, boton, entrada,
 SECCIONES = ["Meseros", "Asistencia", "Menús", "Reportes", "Caja"]
 TIPOS = {"Sin registro": None, "Asistió": "asistio", "Retardo": "retardo", "Falta": "falta", "Permiso": "permiso"}
 TIPO_TXT = {v: k for k, v in TIPOS.items()}
+ZONAS = ["1", "2", "3", "4", "Terraza"]          # las mismas del CHECK de mesa y mesero
 
 
 class PanelGerente(ctk.CTkFrame):
@@ -57,25 +58,22 @@ class PanelGerente(ctk.CTkFrame):
         ctk.CTkLabel(s, text="Datos, zona y sueldo de cada mesero. Los cambios de sueldo quedan en el historial.",
                      text_color=MUTED).pack(anchor="w", pady=(0, 10))
         meseros = self.db.query(
-            "SELECT M.id_mesero, M.nombre, M.apellido, M.id_zona, Z.nombre AS zona, M.sueldo, M.activo "
-            "FROM personal.mesero AS M INNER JOIN personal.zona AS Z ON Z.id_zona = M.id_zona "
-            "ORDER BY M.activo DESC, M.nombre")
+            "SELECT id_mesero, nombre, apellido, zona, sueldo, activo FROM personal.mesero "
+            "ORDER BY activo DESC, nombre")
         filas = [[f"{m.nombre} {m.apellido}", m.zona, money(m.sueldo), "Activo" if m.activo else "Inactivo"]
                  for m in meseros]
         tabla(s, [("Nombre", 200, "w"), ("Zona", 90, "w"), ("Sueldo", 110, "e"), ("Estado", 90, "w")], filas,
               lambda i: [("Editar", lambda m=meseros[i]: self.editar_mesero(m), False)]).pack(fill="x")
 
         titulo(s, "Cambios de sueldo", 18).pack(anchor="w", pady=(24, 6))
-        hist = self.db.query("SELECT fecha, mesero, sueldo_anterior, sueldo_nuevo, gerente "
+        hist = self.db.query("SELECT fecha, mesero, sueldo_anterior, sueldo_nuevo "
                              "FROM personal.vw_cambios_sueldo ORDER BY fecha DESC")
-        tabla(s, [("Fecha", 130, "w"), ("Mesero", 180, "w"), ("Antes", 100, "e"), ("Ahora", 100, "e"),
-                  ("Cambió", 160, "w")],
-              [[fmt_fecha(h.fecha), h.mesero, money(h.sueldo_anterior), money(h.sueldo_nuevo), h.gerente]
+        tabla(s, [("Fecha", 130, "w"), ("Mesero", 200, "w"), ("Antes", 110, "e"), ("Ahora", 110, "e")],
+              [[fmt_fecha(h.fecha), h.mesero, money(h.sueldo_anterior), money(h.sueldo_nuevo)]
                for h in hist]).pack(fill="x")
 
     def editar_mesero(self, m):
-        zonas = self.db.query("SELECT id_zona, nombre FROM personal.zona ORDER BY id_zona")
-        nombres = [f"Zona {z.nombre}" for z in zonas]
+        nombres = [f"Zona {z}" for z in ZONAS]
         actual = f"Zona {m.zona}" if m else nombres[0]
 
         def ok(d):
@@ -85,9 +83,9 @@ class PanelGerente(ctk.CTkFrame):
                 sueldo = float(d["sueldo"].replace(",", "").replace("$", ""))
             except ValueError:
                 return "El sueldo no es válido."
-            id_zona = zonas[nombres.index(d["zona"])].id_zona
+            zona = ZONAS[nombres.index(d["zona"])]
             _, error = self.ejecutar("personal.sp_guardar_mesero", m.id_mesero if m else None, d["nombre"],
-                                     d["apellido"], id_zona, sueldo, d["activo"])
+                                     d["apellido"], zona, sueldo, d["activo"])
             if not error:
                 self.recargar()
             return error
@@ -201,11 +199,10 @@ class PanelGerente(ctk.CTkFrame):
               lambda i: [("Editar", lambda p=platillos[i]: self.editar_platillo(p, menus), False)]).pack(fill="x")
 
         titulo(s, "Cambios de precio", 18).pack(anchor="w", pady=(22, 6))
-        hist = self.db.query("SELECT fecha, platillo, precio_anterior, precio_nuevo, gerente "
+        hist = self.db.query("SELECT fecha, platillo, precio_anterior, precio_nuevo "
                              "FROM menu.vw_cambios_precio ORDER BY fecha DESC")
-        tabla(s, [("Fecha", 130, "w"), ("Platillo", 240, "w"), ("Antes", 90, "e"), ("Ahora", 90, "e"),
-                  ("Cambió", 150, "w")],
-              [[fmt_fecha(h.fecha), h.platillo, money(h.precio_anterior), money(h.precio_nuevo), h.gerente]
+        tabla(s, [("Fecha", 130, "w"), ("Platillo", 280, "w"), ("Antes", 100, "e"), ("Ahora", 100, "e")],
+              [[fmt_fecha(h.fecha), h.platillo, money(h.precio_anterior), money(h.precio_nuevo)]
                for h in hist]).pack(fill="x")
 
     def ver_menu(self, id_menu):

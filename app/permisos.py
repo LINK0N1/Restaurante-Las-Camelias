@@ -16,7 +16,7 @@ PERMISOS = {
     "mesero": [
         "GRANT EXECUTE ON seguridad.sp_mi_usuario TO {u}",
         "GRANT EXECUTE ON pedidos.sp_mesas_mesero TO {u}",
-        "GRANT EXECUTE ON reservaciones.sp_reservacion_hoy TO {u}",
+        "GRANT EXECUTE ON reservaciones.sp_reservaciones_hoy TO {u}",
         "GRANT EXECUTE ON pedidos.sp_abrir_mesa TO {u}",
         "GRANT EXECUTE ON pedidos.sp_orden_de_mesa TO {u}",
         "GRANT EXECUTE ON pedidos.sp_agregar_platillo TO {u}",
@@ -41,7 +41,6 @@ PERMISOS = {
         "GRANT EXECUTE ON pedidos.sp_cobrar TO {u}",
         "GRANT EXECUTE ON pedidos.sp_solicitar_factura TO {u}",
         "GRANT EXECUTE ON pedidos.sp_mis_consumos TO {u}",
-        "GRANT EXECUTE ON reservaciones.sp_mesas_disponibles TO {u}",
         "GRANT EXECUTE ON reservaciones.sp_crear_reservacion TO {u}",
         "GRANT EXECUTE ON reservaciones.sp_cancelar_reservacion TO {u}",
         "GRANT EXECUTE ON reservaciones.sp_mis_reservaciones TO {u}",

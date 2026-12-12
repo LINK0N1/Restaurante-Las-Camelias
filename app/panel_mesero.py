@@ -15,8 +15,6 @@ from ui import (CARD, EMOJI_FONT, F, INK, MUTED, RED, TopBar, boton, clickable, 
 def estado_mesa(r):
     if r.ordenes_abiertas:
         return "Ocupada", "rojo"
-    if r.reservas_hoy:
-        return f"Reservada {r.hora_reserva:%H:%M}", "ambar"
     return "Libre", "verde"
 
 
@@ -65,7 +63,7 @@ class PanelMesero(ctk.CTkFrame):
 
     def placeholder(self):
         self.reset_work()
-        vacio(self.work, "🧾", "Elige una mesa para empezar", "Verde = libre · Amarillo = reservada hoy · Rojo = ocupada")
+        vacio(self.work, "🧾", "Elige una mesa para empezar", "Verde = libre · Rojo = ocupada")
 
     def pick(self, r):
         self.mesa = r
@@ -84,21 +82,18 @@ class PanelMesero(ctk.CTkFrame):
         titulo(card, f"Mesa {self.mesa.numero_mesa} disponible").pack(padx=30)
         ctk.CTkLabel(card, text=f"Capacidad: {self.mesa.capacidad} personas", text_color=MUTED).pack(pady=(0, 14))
 
-        # Si la mesa tiene reservación hoy, el mesero puede decir que ya llegó ese cliente
-        self.reserva = None
-        self.chk = None
-        if self.mesa.reservas_hoy:
-            res = self.db.call("reservaciones.sp_reservacion_hoy", self.mesa.id_mesa)
-            if res:
-                self.reserva = res[0]
-                aviso = ctk.CTkFrame(card, fg_color="#fff4d6", corner_radius=12)
-                aviso.pack(padx=30, pady=(0, 12), fill="x")
-                ctk.CTkLabel(aviso, text=f"Reservada hoy a las {self.reserva.fecha_hora:%H:%M}\n"
-                                         f"{self.reserva.cliente} · {self.reserva.num_personas} personas",
-                             text_color="#a16207", font=(F, 13, "bold")).pack(padx=14, pady=8)
-                self.chk = ctk.CTkCheckBox(card, text="Llegó el cliente de la reservación", text_color=INK,
-                                           command=self.toggle_reserva)
-                self.chk.pack(pady=(0, 10))
+        # Si llega un cliente con reservación de hoy, el mesero la elige y la orden queda a su nombre
+        self.reservas = self.db.call("reservaciones.sp_reservaciones_hoy")
+        self.combo = None
+        if self.reservas:
+            opciones = ["Sin reservación"] + [f"{r.fecha_hora:%H:%M} · {r.cliente} · {r.num_personas} pers."
+                                              for r in self.reservas]
+            ctk.CTkLabel(card, text="¿Llegó un cliente con reservación?", text_color=MUTED).pack()
+            self.combo = ctk.CTkComboBox(card, values=opciones, width=300, height=40, state="readonly",
+                                         corner_radius=8, border_width=0, fg_color="#fff4d6",
+                                         button_color="#fff4d6", command=self.elegir_reserva)
+            self.combo.set(opciones[0])
+            self.combo.pack(pady=(2, 12))
 
         self.ent = entrada(card, "Número de personas")
         self.ent.configure(justify="center")
@@ -106,10 +101,17 @@ class PanelMesero(ctk.CTkFrame):
         boton(card, "Abrir mesa", self.abrir, height=48, width=260, corner_radius=8,
               font=(F, 15, "bold")).pack(pady=(12, 28))
 
-    def toggle_reserva(self):
+    def reserva_elegida(self):
+        if self.combo is None or self.combo.get() == "Sin reservación":
+            return None
+        i = self.combo.cget("values").index(self.combo.get()) - 1
+        return self.reservas[i]
+
+    def elegir_reserva(self, _=None):
+        r = self.reserva_elegida()
         self.ent.delete(0, "end")
-        if self.chk.get():
-            self.ent.insert(0, str(self.reserva.num_personas))
+        if r is not None:
+            self.ent.insert(0, str(r.num_personas))
 
     def abrir(self):
         try:
@@ -117,7 +119,8 @@ class PanelMesero(ctk.CTkFrame):
             assert n > 0
         except (ValueError, AssertionError):
             return messagebox.showwarning("Dato inválido", "Escribe un número de personas válido.")
-        id_res = self.reserva.id_reservacion if (self.chk is not None and self.chk.get()) else None
+        r = self.reserva_elegida()
+        id_res = r.id_reservacion if r is not None else None
         try:
             self.db.call("pedidos.sp_abrir_mesa", self.mesa.id_mesa, n, id_res)
         except pyodbc.Error as e:

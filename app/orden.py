@@ -1,5 +1,5 @@
-"""Pantalla de la orden: menú a la izquierda y 'Tu orden' a la derecha.
-Es la misma de la interfaz original del mesero; ahora también la usa el cliente."""
+"""Pantalla de la orden: menú a la izquierda y 'Tu orden' a la derecha para el mesero;
+para el cliente muestra únicamente el menú con botón de actualizar."""
 from datetime import datetime
 from tkinter import messagebox
 
@@ -17,15 +17,48 @@ def cargar_menu(db):
                     "FROM menu.vw_menu_aprobado ORDER BY id_platillo")
 
 
+def obtener_estado_pago_orden(db, id_orden):
+    """Consulta si la orden ya cuenta con un pago registrado en pedidos.cuenta."""
+    try:
+        rows = db.query(
+            "SELECT TOP 1 C.id_cuenta, C.total, C.monto_recibido, C.ultimos4, FP.nombre AS forma_pago "
+            "FROM pedidos.cuenta AS C "
+            "LEFT JOIN pedidos.forma_pago AS FP ON FP.id_forma_pago = C.id_forma_pago "
+            "WHERE C.id_orden = ? ORDER BY C.id_cuenta DESC",
+            id_orden,
+        )
+        if rows:
+            r = rows[0]
+            forma = getattr(r, "forma_pago", None) or ""
+            ult4 = getattr(r, "ultimos4", None)
+            detalle = f"{forma} ****{ult4}" if forma.lower() == "tarjeta" and ult4 else (forma or "Pagada")
+            recibido = getattr(r, "monto_recibido", None)
+            total = float(getattr(r, "total", 0) or 0)
+            cambio = max(0.0, float(recibido) - total) if recibido is not None else None
+            return {
+                "pagada": True,
+                "forma": forma,
+                "detalle": detalle,
+                "total": total,
+                "recibido": float(recibido) if recibido is not None else None,
+                "cambio": cambio,
+            }
+    except pyodbc.Error:
+        pass
+    return {"pagada": False}
+
+
 class OrdenView(ctk.CTkFrame):
     """orden: fila con id_orden (y id_cliente si lo trae)
     mesa: número de mesa · mesero: nombre para el recibo
-    puede_descontar: el mesero sí, el cliente no
-    al_terminar(): se llama después de cobrar o cancelar"""
-    def __init__(self, master, db, orden, mesa, mesero, puede_descontar, al_terminar, subtitulo=""):
+    puede_descontar: True para mesero (puede editar/cobrar), False para cliente (solo menú)
+    al_terminar(): se llama después de cobrar, pagar o cancelar"""
+    def __init__(self, master, db, orden, mesa, mesero, puede_descontar, al_terminar, subtitulo="",
+                 on_actualizar=None):
         super().__init__(master, fg_color="transparent")
         self.db, self.orden, self.mesa, self.mesero = db, orden, mesa, mesero
         self.puede_descontar, self.al_terminar = puede_descontar, al_terminar
+        self.on_actualizar = on_actualizar
         self.pct = self.desc = 0
         self.lineas, self.q = [], ""
         self.platillos = cargar_menu(db)
@@ -34,16 +67,21 @@ class OrdenView(ctk.CTkFrame):
 
         # ---- menú ----
         menu = ctk.CTkFrame(self, fg_color="transparent")
-        menu.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+        menu.grid(row=0, column=0, sticky="nsew", padx=(0, 14 if puede_descontar else 0))
         head = ctk.CTkFrame(menu, fg_color="transparent")
         head.pack(fill="x")
         titulo(head, f"Mesa {mesa}", 26).pack(side="left")
         if subtitulo:
             ctk.CTkLabel(head, text=subtitulo, text_color=MUTED).pack(side="left", padx=12, pady=(8, 0))
+
         self.search = entrada(head, "🔍  Buscar platillos", width=260)
         self.search.configure(corner_radius=21)
         self.search.pack(side="right")
         self.search.bind("<KeyRelease>", self.on_search)
+
+        if not puede_descontar:
+            boton(head, "Actualizar", self.actualizar_menu, oscuro=False, height=38,
+                  corner_radius=19).pack(side="right", padx=(0, 8))
 
         cats = list(dict.fromkeys(p.categoria for p in self.platillos)) or ["Sin platillos"]
         self.cat = cats[0]
@@ -53,12 +91,22 @@ class OrdenView(ctk.CTkFrame):
         self.menu_list.grid_columnconfigure((0, 1), weight=1, uniform="col")
         self.draw_menu()
 
-        # ---- carrito ----
+        # La interfaz del cliente solo muestra el menú
+        if not puede_descontar:
+            return
+
+        # ---- carrito (solo mesero) ----
         cart = ctk.CTkFrame(self, fg_color=CARD, corner_radius=18, width=360)
         cart.grid(row=0, column=1, sticky="ns")
         cart.pack_propagate(False)
         titulo(cart, "Tu orden", 22).pack(anchor="w", padx=20, pady=(18, 0))
         ctk.CTkLabel(cart, text=f"Mesa {mesa} · Orden #{orden.id_orden}", text_color=MUTED).pack(anchor="w", padx=20)
+
+        self.banner_pago = ctk.CTkFrame(cart, fg_color="#d9f7e8", corner_radius=12)
+        self.lbl_pago = ctk.CTkLabel(self.banner_pago, text="", text_color="#047857",
+                                     font=(F, 12, "bold"), wraplength=310, justify="left")
+        self.lbl_pago.pack(padx=12, pady=8, anchor="w")
+
         self.lines = ctk.CTkScrollableFrame(cart, fg_color="transparent")
         self.lines.pack(fill="both", expand=True, padx=8, pady=6)
 
@@ -80,6 +128,18 @@ class OrdenView(ctk.CTkFrame):
                                           command=self.cancelar)
         self.btn_cancelar.pack(pady=(0, 12))
         self.refresh_order()
+
+    def actualizar_menu(self):
+        try:
+            self.platillos = cargar_menu(self.db)
+        except pyodbc.Error as e:
+            return messagebox.showerror("Error", err_msg(e))
+        cats = list(dict.fromkeys(p.categoria for p in self.platillos)) or ["Sin platillos"]
+        if self.cat not in cats:
+            self.cat = cats[0]
+        self.draw_menu()
+        if callable(self.on_actualizar):
+            self.on_actualizar()
 
     def summary_row(self, parent, text, bold=False):
         f = ctk.CTkFrame(parent, fg_color="transparent")
@@ -118,9 +178,10 @@ class OrdenView(ctk.CTkFrame):
             ctk.CTkLabel(info, text=money(p.precio), font=(F, 13), text_color=INK, anchor="w").pack(fill="x")
             ctk.CTkLabel(info, text=(p.descripcion or "")[:48] + "…", font=(F, 11), text_color=MUTED,
                          anchor="w", wraplength=165, justify="left").pack(fill="x")
-            ctk.CTkButton(card, text="＋", width=36, height=36, corner_radius=18, fg_color=CHIP,
-                          text_color=INK, hover_color=GREEN, font=(F, 16, "bold"),
-                          command=lambda pid=p.id_platillo: self.cambiar(pid, 1)).pack(side="right", padx=10)
+            if self.puede_descontar:
+                ctk.CTkButton(card, text="＋", width=36, height=36, corner_radius=18, fg_color=CHIP,
+                              text_color=INK, hover_color=GREEN, font=(F, 16, "bold"),
+                              command=lambda pid=p.id_platillo: self.cambiar(pid, 1)).pack(side="right", padx=10)
 
     # ---- orden ----
     def cambiar(self, pid, delta):
@@ -160,6 +221,22 @@ class OrdenView(ctk.CTkFrame):
                           command=lambda i=l.id_platillo: self.cambiar(i, 1)).pack(side="left", padx=2, pady=2)
         self.btn_cancelar.configure(state="normal" if not self.lineas else "disabled")
         self.update_totals()
+
+        estado = obtener_estado_pago_orden(self.db, self.orden.id_orden)
+        if estado["pagada"]:
+            if estado["forma"].lower() == "tarjeta":
+                msg = f"El cliente ya pagó con tarjeta ({estado['detalle']})."
+            elif estado["cambio"] is not None and estado["cambio"] > 0:
+                msg = (f"El cliente ya pagó en efectivo "
+                       f"(recibido {money(estado['recibido'])}) · Dar cambio: {money(estado['cambio'])}.")
+            else:
+                msg = f"El cliente ya pagó en {estado['detalle'].lower()}."
+            self.lbl_pago.configure(text=msg)
+            self.banner_pago.pack(fill="x", padx=20, pady=(8, 2), before=self.lines)
+            self.btn_cobrar.configure(text="Cerrar mesa (ya pagada)", command=self.al_terminar)
+        else:
+            self.banner_pago.pack_forget()
+            self.btn_cobrar.configure(command=self.cobrar_click)
 
     def set_tip(self, v):
         self.pct = PROPINAS[v]

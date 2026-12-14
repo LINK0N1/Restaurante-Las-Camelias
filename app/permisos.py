@@ -27,7 +27,9 @@ PERMISOS = {
         "GRANT EXECUTE ON pedidos.sp_solicitar_factura TO {u}",
         "GRANT EXECUTE ON personal.sp_solicitar_permiso TO {u}",
         "GRANT EXECUTE ON personal.sp_mis_permisos TO {u}",
-        "GRANT SELECT ON menu.vw_menu_aprobado TO {u}"
+        "GRANT SELECT ON menu.vw_menu_aprobado TO {u}",
+        "GRANT SELECT ON pedidos.cuenta TO {u}",
+        "GRANT SELECT ON pedidos.forma_pago TO {u}"
     ],
     "cliente": [
         "GRANT EXECUTE ON seguridad.sp_mi_usuario TO {u}",

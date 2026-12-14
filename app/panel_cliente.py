@@ -1,5 +1,5 @@
-"""Panel del cliente: reservar, ver/cancelar reservaciones, llegar a su mesa, ordenar, pagar,
-ver sus recibos, pedir factura y actualizar sus datos."""
+"""Panel del cliente: ver menú con botón actualizar, reservar, ver/cancelar reservaciones,
+llegar a su mesa, pagar su cuenta, ver sus recibos, pedir factura y actualizar sus datos."""
 from datetime import date, datetime, time
 from types import SimpleNamespace
 from tkinter import messagebox
@@ -9,9 +9,9 @@ import pyodbc
 
 from db import err_msg
 from orden import OrdenView, pedir_factura
-from ui import (CARD, F, INK, MUTED, RED, Chips, ReceiptWindow, TopBar,
-                boton, entrada, fmt_fecha, limpiar, money, parse_fecha, tabla,
-                titulo)
+from ui import (CARD, CHIP, EMOJI_FONT, F, INK, MUTED, PROPINAS, RED, Chips, PayDialog,
+                ReceiptWindow, TopBar, boton, emoji, entrada, fmt_fecha, limpiar, money,
+                parse_fecha, tabla, titulo)
 
 HORAS = [f"{h:02d}:{m:02d}" for h in range(13, 23) for m in (0, 30)]
 SECCIONES = ["Mi mesa", "Reservar", "Mis reservaciones", "Mis consumos", "Mis datos"]
@@ -21,6 +21,8 @@ class PanelCliente(ctk.CTkFrame):
     def __init__(self, app):
         super().__init__(app, fg_color="transparent")
         self.app, self.db, self.yo = app, app.db, app.yo
+        self.pct_propina = 0
+        self.lineas_cuenta = []
         TopBar(self, app, "Cliente").pack(fill="x")
         nav = ctk.CTkFrame(self, fg_color="transparent")
         nav.pack(fill="x", padx=20, pady=(14, 0))
@@ -47,15 +49,27 @@ class PanelCliente(ctk.CTkFrame):
         if orden:
             o = orden[0]
             datos = SimpleNamespace(id_orden=o.id_orden, id_cliente=self.yo.id)
+            self.work.grid_columnconfigure(0, weight=1)
+            self.work.grid_rowconfigure(0, weight=1)
+
             OrdenView(self.work, self.db, datos, o.numero_mesa, o.mesero, False,
-                      lambda: self.ir("Mis consumos"), f"Te atiende {o.mesero}").pack(fill="both", expand=True)
+                      lambda: self.ir("Mis consumos"), f"Te atiende {o.mesero}",
+                      on_actualizar=self.refrescar_cuenta_cliente).grid(row=0, column=0, sticky="nsew")
+
+            self.cuenta_box = ctk.CTkFrame(self.work, fg_color=CARD, corner_radius=18, width=360)
+            self.cuenta_box.grid(row=0, column=1, sticky="ns")
+            self.cuenta_box.pack_propagate(False)
+            self.orden_activa = datos
+            self.mesa_activa = o.numero_mesa
+            self.mesero_activo = o.mesero
+            self.pct_propina = 0
+            self.construir_panel_cuenta()
             return
 
         s = self.scroll()
         titulo(s, "¿Ya estás en el restaurante?").pack(anchor="w")
-        ctk.CTkLabel(s, text="Elige una mesa libre para empezar a ordenar desde aquí.", text_color=MUTED).pack(anchor="w")
+        ctk.CTkLabel(s, text="Elige una mesa libre para empezar desde aquí.", text_color=MUTED).pack(anchor="w")
 
-        # Si tiene reservación para hoy, la orden queda ligada a ella
         hoy = date.today()
         mias = [r for r in self.db.call("reservaciones.sp_mis_reservaciones")
                 if r.estado in ("pendiente", "confirmada") and r.fecha_hora.date() == hoy]
@@ -86,6 +100,96 @@ class PanelCliente(ctk.CTkFrame):
             ctk.CTkLabel(c, text=f"Zona {m.zona} · 👥 {m.capacidad}", text_color=MUTED).pack(anchor="w", padx=14)
             boton(c, "Sentarme aquí", lambda m=m: self.llegar(m.id_mesa), oscuro=False,
                   height=32, width=180).pack(padx=14, pady=10)
+
+    def construir_panel_cuenta(self):
+        limpiar(self.cuenta_box)
+        titulo(self.cuenta_box, "Tu cuenta", 22).pack(anchor="w", padx=20, pady=(18, 0))
+        ctk.CTkLabel(self.cuenta_box, text=f"Mesa {self.mesa_activa} · Orden #{self.orden_activa.id_orden}",
+                     text_color=MUTED).pack(anchor="w", padx=20)
+
+        self.c_lines = ctk.CTkScrollableFrame(self.cuenta_box, fg_color="transparent")
+        self.c_lines.pack(fill="both", expand=True, padx=8, pady=6)
+
+        ctk.CTkLabel(self.cuenta_box, text="Propina (opcional)", text_color=MUTED).pack(anchor="w", padx=20)
+        Chips(self.cuenta_box, list(PROPINAS), self.set_propina_cliente).pack(anchor="w", padx=17, pady=(2, 8))
+
+        self.c_sub, self.c_r_sub = self.fila_resumen_cliente("Subtotal")
+        self.c_tip, self.c_r_tip = self.fila_resumen_cliente("Propina")
+        self.c_tot, self.c_r_tot = self.fila_resumen_cliente("Total", bold=True)
+
+        self.btn_pagar = boton(self.cuenta_box, "Pagar cuenta", self.pagar_cuenta_click,
+                               height=52, corner_radius=8, font=(F, 16, "bold"))
+        self.btn_pagar.pack(fill="x", padx=20, pady=(10, 16))
+        self.refrescar_cuenta_cliente()
+
+    def fila_resumen_cliente(self, text, bold=False):
+        f = ctk.CTkFrame(self.cuenta_box, fg_color="transparent")
+        f.pack(fill="x", padx=20, pady=1)
+        font = (F, 20 if bold else 13, "bold" if bold else "normal")
+        left = ctk.CTkLabel(f, text=text, font=font, text_color=INK if bold else MUTED)
+        left.pack(side="left")
+        right = ctk.CTkLabel(f, text="", font=font, text_color=INK)
+        right.pack(side="right")
+        return left, right
+
+    def refrescar_cuenta_cliente(self):
+        if not hasattr(self, "c_lines") or not self.c_lines.winfo_exists():
+            return
+        try:
+            self.lineas_cuenta = self.db.call("pedidos.sp_detalle_orden", self.orden_activa.id_orden)
+        except pyodbc.Error as e:
+            return messagebox.showerror("Error", err_msg(e))
+        limpiar(self.c_lines)
+        if not self.lineas_cuenta:
+            ctk.CTkLabel(self.c_lines, text="Aún no hay consumos en tu cuenta.\nToca Actualizar cuando ordene tu mesero.",
+                         text_color=MUTED).pack(pady=40)
+        for l in self.lineas_cuenta:
+            row = ctk.CTkFrame(self.c_lines, fg_color="transparent")
+            row.pack(fill="x", pady=6, padx=6)
+            ctk.CTkLabel(row, text=emoji(l.nombre), font=(EMOJI_FONT, 22)).pack(side="left", padx=(0, 8))
+            info = ctk.CTkFrame(row, fg_color="transparent")
+            info.pack(side="left", fill="x", expand=True)
+            ctk.CTkLabel(info, text=l.nombre, font=(F, 13, "bold"), text_color=INK, anchor="w",
+                         wraplength=160, justify="left").pack(fill="x")
+            ctk.CTkLabel(info, text=f"{l.cantidad} × · {money(l.importe)}", text_color=MUTED, anchor="w").pack(fill="x")
+        self.actualizar_totales_cliente()
+
+    def set_propina_cliente(self, v):
+        self.pct_propina = PROPINAS[v]
+        self.actualizar_totales_cliente()
+
+    def totales_cliente(self):
+        sub = sum(float(l.importe) for l in self.lineas_cuenta)
+        tip = round(sub * self.pct_propina / 100, 2)
+        return sub, tip, sub + tip
+
+    def actualizar_totales_cliente(self):
+        sub, tip, tot = self.totales_cliente()
+        self.c_r_sub.configure(text=money(sub))
+        self.c_tip.configure(text=f"Propina ({self.pct_propina}%)")
+        self.c_r_tip.configure(text=money(tip))
+        self.c_r_tot.configure(text=money(tot))
+        self.btn_pagar.configure(text=f"Pagar · {money(tot)}")
+
+    def pagar_cuenta_click(self):
+        if not self.lineas_cuenta:
+            return messagebox.showwarning("Cuenta vacía", "Aún no hay platillos en tu cuenta para pagar.")
+        PayDialog(self, self.totales_cliente()[2], self.ejecutar_pago_cliente)
+
+    def ejecutar_pago_cliente(self, forma_id, detalle, recibido, ultimos4):
+        lineas = list(self.lineas_cuenta)
+        try:
+            t = self.db.call("pedidos.sp_cobrar", self.orden_activa.id_orden, self.pct_propina, 0,
+                             forma_id, recibido, ultimos4)[0]
+        except pyodbc.Error as e:
+            return messagebox.showerror("No se pudo pagar", err_msg(e))
+        db, master = self.db, self.winfo_toplevel()
+        datos = {"cuenta": t, "lineas": lineas, "detalle": detalle, "recibido": recibido,
+                 "fecha": f"{datetime.now():%d/%m/%Y %H:%M}", "mesa": self.mesa_activa,
+                 "mesero": self.mesero_activo,
+                 "on_factura": lambda uso: pedir_factura(db, t.id_cuenta, uso)}
+        self.ir("Mis consumos")
+        ReceiptWindow(master, datos)
 
     def llegar(self, id_mesa):
         try:

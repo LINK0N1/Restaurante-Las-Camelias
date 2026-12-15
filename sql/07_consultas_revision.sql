@@ -114,7 +114,7 @@ BEGIN
                C.nombre + ' ' + C.apellido + ' - '
                + CAST(R.num_personas AS VARCHAR(10)) + ' personas el '
                + CONVERT(VARCHAR(16), R.fecha_hora, 120) + ' (' + R.estado + ')'
-        FROM reservaciones.reservacion AS R
+        FROM reservaciones.vw_reservaciones AS R
              INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
 
         UNION ALL
@@ -322,6 +322,7 @@ FROM (
     UNION ALL SELECT 'menu.historial_precio',     COUNT(*),  1 FROM menu.historial_precio
     UNION ALL SELECT 'reservaciones.cliente',     COUNT(*),  3 FROM reservaciones.cliente
     UNION ALL SELECT 'reservaciones.mesa',        COUNT(*), 20 FROM reservaciones.mesa
+    UNION ALL SELECT 'reservaciones.agenda',      COUNT(*),  4 FROM reservaciones.agenda
     UNION ALL SELECT 'reservaciones.reservacion', COUNT(*),  4 FROM reservaciones.reservacion
     UNION ALL SELECT 'pedidos.forma_pago',        COUNT(*),  2 FROM pedidos.forma_pago
     UNION ALL SELECT 'pedidos.orden',             COUNT(*),  8 FROM pedidos.orden
@@ -404,11 +405,21 @@ GO
 -- 4.8 Reservaciones que vienen
 SELECT R.id_reservacion, C.nombre + ' ' + C.apellido AS cliente,
        R.fecha_hora, R.num_personas, R.estado
-FROM reservaciones.reservacion AS R
+FROM reservaciones.vw_reservaciones AS R
      INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
 WHERE R.estado IN ('pendiente', 'confirmada')
-  AND R.fecha_hora >= CAST(GETDATE() AS DATE)
+  AND R.fecha >= CAST(GETDATE() AS DATE)
 ORDER BY R.fecha_hora;
+GO
+
+-- 4.8b Agenda: cuantas reservaciones y personas hay en cada fecha y hora
+SELECT * FROM reservaciones.vw_agenda ORDER BY fecha, hora;
+GO
+
+-- 4.8c Recibos de todos los meseros (lo que ve el gerente en la pestana Recibos)
+SELECT folio, fecha, numero_mesa, mesero, cliente, forma_pago, recibido, cambio, total
+FROM pedidos.vw_recibos
+ORDER BY fecha DESC;
 GO
 
 -- 4.9 Permisos que esperan respuesta del gerente
@@ -437,6 +448,7 @@ SELECT TOP 20 * FROM pedidos.pago              ORDER BY id_pago DESC;
 SELECT TOP 20 * FROM pedidos.factura           ORDER BY id_factura DESC;
 SELECT TOP 20 * FROM pedidos.corte_caja        ORDER BY id_corte DESC;
 SELECT TOP 20 * FROM reservaciones.reservacion ORDER BY id_reservacion DESC;
+SELECT TOP 20 * FROM reservaciones.agenda      ORDER BY fecha DESC, hora DESC;
 SELECT TOP 20 * FROM personal.asistencia       ORDER BY fecha DESC, id_asistencia DESC;
 SELECT TOP 20 * FROM personal.historial_sueldo ORDER BY id_hist_sueldo DESC;
 SELECT TOP 20 * FROM menu.historial_precio     ORDER BY id_hist_precio DESC;
@@ -512,10 +524,11 @@ GO
 
 -- 7.6 Reservaciones con el nombre del cliente
 SELECT R.id_reservacion, C.nombre + ' ' + C.apellido AS cliente,
-       R.fecha_hora, R.num_personas, R.estado, R.creada
+       A.fecha, A.hora, R.num_personas, R.estado, R.creada
 FROM reservaciones.reservacion AS R
+     INNER JOIN reservaciones.agenda AS A ON A.id_agenda = R.id_agenda
      INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
-ORDER BY R.fecha_hora DESC;
+ORDER BY A.fecha DESC, A.hora DESC;
 GO
 
 
@@ -614,16 +627,24 @@ IF NOT EXISTS (SELECT 1 FROM reservaciones.cliente WHERE email = 'prueba.revisio
 SELECT * FROM reservaciones.cliente WHERE email = 'prueba.revision@correo.com';
 GO
 
--- 9.2 Reservacion para ese cliente (dentro de 5 dias)
+-- 9.2 Reservacion para ese cliente (dentro de 5 dias a las 20:00)
+--     Primero la fecha y hora en la agenda (si no existe), luego la reservacion
+DECLARE @dia DATE = DATEADD(DAY, 5, CAST(GETDATE() AS DATE));
+
+IF NOT EXISTS (SELECT 1 FROM reservaciones.agenda WHERE fecha = @dia AND hora = '20:00')
+    INSERT INTO reservaciones.agenda (fecha, hora) VALUES (@dia, '20:00');
+
 IF NOT EXISTS (SELECT 1 FROM reservaciones.reservacion
                WHERE id_cliente = (SELECT id_cliente FROM reservaciones.cliente
                                    WHERE email = 'prueba.revision@correo.com'))
-    INSERT INTO reservaciones.reservacion (id_cliente, fecha_hora, num_personas, estado)
-    SELECT id_cliente, DATEADD(DAY, 5, GETDATE()), 2, 'confirmada'
-    FROM reservaciones.cliente
-    WHERE email = 'prueba.revision@correo.com';
+    INSERT INTO reservaciones.reservacion (id_cliente, id_agenda, num_personas, estado)
+    SELECT C.id_cliente,
+           (SELECT id_agenda FROM reservaciones.agenda WHERE fecha = @dia AND hora = '20:00'),
+           2, 'confirmada'
+    FROM reservaciones.cliente AS C
+    WHERE C.email = 'prueba.revision@correo.com';
 
-SELECT * FROM reservaciones.reservacion
+SELECT * FROM reservaciones.vw_reservaciones
 WHERE id_cliente = (SELECT id_cliente FROM reservaciones.cliente
                     WHERE email = 'prueba.revision@correo.com');
 GO
@@ -688,6 +709,8 @@ EXECUTE AS USER = 'lionel';
     EXEC pedidos.sp_mesas_mesero;
     EXEC pedidos.sp_orden_de_mesa @p_id_mesa = 1;
     EXEC reservaciones.sp_reservaciones_hoy;
+    EXEC pedidos.sp_clientes_registrados;   -- clientes que puede elegir al abrir una mesa
+    EXEC pedidos.sp_mis_cobros;             -- historial de los recibos que ha cobrado
     EXEC personal.sp_mis_permisos;
 REVERT;
 GO
@@ -696,8 +719,10 @@ GO
 EXECUTE AS USER = 'ana';
     EXEC reservaciones.sp_mis_datos;
     EXEC reservaciones.sp_mis_reservaciones;
-    EXEC pedidos.sp_mis_consumos;
-    EXEC pedidos.sp_mesas_libres;
+    EXEC pedidos.sp_mis_consumos;      -- historial de pagos
+    EXEC pedidos.sp_recibos_nuevos;    -- notificaciones de recibos que aun no ha visto
+    EXEC pedidos.sp_mesas_libres;      -- mesas donde se puede sentar
+    EXEC pedidos.sp_mi_orden;          -- su mesa abierta (si tiene)
 REVERT;
 GO
 
@@ -797,49 +822,68 @@ EXEC dbo.sp_rev_orden @p_id_orden = @orden;
 GO
 
 
--- 11.2 Venta completa de un cliente (ana): se sienta, ordena, paga con tarjeta y pide factura.
---      Ana tiene RFC registrado, por eso si puede pedir factura.
+-- 11.2 Venta a un cliente registrado (ana): el MESERO abre la mesa a su nombre, ordena y
+--      cobra con tarjeta. Ana recibe la notificacion de su recibo y pide factura.
+--      (El cliente puede sentarse en una mesa, pero no ordena ni paga: eso lo hace el mesero.)
 DECLARE @mesa INT = 17;
+DECLARE @login VARCHAR(50);
+DECLARE @ana INT = (SELECT id_cliente FROM reservaciones.cliente WHERE login_sql = 'ana');
 DECLARE @orden INT;
 DECLARE @cuenta INT;
+
+SET @login = (SELECT TOP 1 login_sql
+              FROM personal.mesero
+              WHERE zona = (SELECT zona FROM reservaciones.mesa WHERE id_mesa = @mesa)
+                AND activo = 1 AND login_sql IS NOT NULL
+              ORDER BY id_mesero);
 
 IF EXISTS (SELECT 1 FROM pedidos.orden WHERE id_mesa = @mesa AND estado = 'abierta')
 BEGIN
     RAISERROR('La mesa %d ya esta ocupada. Cambia @mesa por una libre.', 16, 1, @mesa);
     RETURN;
 END
-IF EXISTS (SELECT 1 FROM pedidos.orden
-           WHERE id_cliente = (SELECT id_cliente FROM reservaciones.cliente WHERE login_sql = 'ana')
-             AND estado = 'abierta')
+IF EXISTS (SELECT 1 FROM pedidos.orden WHERE id_cliente = @ana AND estado = 'abierta')
 BEGIN
     RAISERROR('Ana ya tiene una mesa abierta. Cobrala o cancelala primero.', 16, 1);
     RETURN;
 END
 
-EXECUTE AS USER = 'ana';
-    EXEC pedidos.sp_abrir_mesa @p_id_mesa = @mesa, @p_num_personas = 2;
-    EXEC pedidos.sp_mi_orden;
+-- 1. El mesero abre la mesa a nombre de ana
+EXECUTE AS USER = @login;
+    EXEC pedidos.sp_abrir_mesa @p_id_mesa = @mesa, @p_num_personas = 2, @p_id_cliente = @ana;
 REVERT;
 
 SET @orden = (SELECT TOP 1 id_orden FROM pedidos.orden
               WHERE id_mesa = @mesa AND estado = 'abierta'
               ORDER BY id_orden DESC);
 
-EXECUTE AS USER = 'ana';
+-- 2. El mesero ordena y cobra con tarjeta (forma de pago 2)
+EXECUTE AS USER = @login;
     EXEC pedidos.sp_agregar_platillo @p_id_orden = @orden, @p_id_platillo = 2,  @p_cantidad = 1;   -- nachos
     EXEC pedidos.sp_agregar_platillo @p_id_orden = @orden, @p_id_platillo = 5,  @p_cantidad = 2;   -- tacos
     EXEC pedidos.sp_agregar_platillo @p_id_orden = @orden, @p_id_platillo = 19, @p_cantidad = 2;   -- limonada
-    -- El cliente NO puede dar descuento (debe ser 0); paga con tarjeta (forma de pago 2)
     EXEC pedidos.sp_cobrar @p_id_orden = @orden, @p_propina_pct = 15, @p_descuento_pct = 0,
                            @p_id_forma_pago = 2, @p_ultimos4 = '4242';
 REVERT;
 
 SET @cuenta = (SELECT id_cuenta FROM pedidos.cuenta WHERE id_orden = @orden);
 
+-- 3. La cuenta todavia no la ve ana (visto_cliente = 0)
+SELECT id_cuenta, id_orden, visto_cliente FROM pedidos.cuenta WHERE id_cuenta = @cuenta;
+
+-- 4. Ana recibe la notificacion (la app la pide cada 10 segundos) y pide factura
 EXECUTE AS USER = 'ana';
+    EXEC pedidos.sp_recibos_nuevos;    -- sale el recibo nuevo y se marca como visto
+    EXEC pedidos.sp_recibos_nuevos;    -- la segunda vez ya no sale nada
     EXEC pedidos.sp_solicitar_factura @p_id_cuenta = @cuenta, @p_uso_cfdi = 'G03';
     EXEC pedidos.sp_mis_consumos;
 REVERT;
+
+-- 5. El recibo aparece en el historial del mesero y en el del gerente
+EXECUTE AS USER = @login;
+    EXEC pedidos.sp_mis_cobros;
+REVERT;
+SELECT * FROM pedidos.vw_recibos WHERE id_cuenta = @cuenta;
 
 EXEC dbo.sp_rev_orden @p_id_orden = @orden;
 GO
@@ -995,6 +1039,14 @@ EXECUTE AS USER = 'ana';                              -- un cliente no hace cort
     EXEC pedidos.sp_corte_caja;
 REVERT;
 
+EXECUTE AS USER = 'ana';                              -- un cliente no paga (solo el mesero cobra)
+    EXEC pedidos.sp_cobrar @p_id_orden = 7, @p_propina_pct = 0, @p_descuento_pct = 0, @p_id_forma_pago = 1;
+REVERT;
+
+EXECUTE AS USER = 'ana';                              -- un cliente no agrega platillos (ordena el mesero)
+    EXEC pedidos.sp_agregar_platillo @p_id_orden = 7, @p_id_platillo = 2, @p_cantidad = 1;
+REVERT;
+
 EXECUTE AS USER = 'leo';                              -- un mesero no administra personal
     EXEC personal.sp_guardar_mesero NULL, 'X', 'Y', '1', 1000, 1;
 REVERT;
@@ -1104,6 +1156,10 @@ WHERE estado = 'cancelada'
   AND CAST(creada AS DATE) = CAST(GETDATE() AS DATE);
 
 DELETE FROM reservaciones.cliente WHERE email = 'prueba.revision@correo.com';
+
+-- Fechas de la agenda que se quedaron sin reservaciones
+DELETE FROM reservaciones.agenda
+WHERE id_agenda NOT IN (SELECT id_agenda FROM reservaciones.reservacion);
 
 -- Personal de prueba
 DELETE FROM personal.asistencia WHERE motivo = 'Prueba de revision';

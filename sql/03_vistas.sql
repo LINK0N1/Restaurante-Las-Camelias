@@ -26,6 +26,47 @@ FROM reservaciones.mesa AS M;
 GO
 
 -- ------------------------------------------------------------
+-- Reservaciones con su fecha y hora tomadas de la agenda
+-- (fecha_hora junta las dos para que la interfaz la muestre igual)
+-- ------------------------------------------------------------
+CREATE VIEW reservaciones.vw_reservaciones
+AS
+SELECT R.id_reservacion,
+       R.id_cliente,
+       R.id_agenda,
+       A.fecha,
+       A.hora,
+       CAST(A.fecha AS DATETIME) + CAST(A.hora AS DATETIME) AS fecha_hora,
+       R.num_personas,
+       R.estado,
+       R.creada
+FROM reservaciones.reservacion AS R
+     INNER JOIN reservaciones.agenda AS A ON A.id_agenda = R.id_agenda;
+GO
+
+-- ------------------------------------------------------------
+-- Agenda: cuántas reservaciones y personas hay en cada fecha y hora
+-- ------------------------------------------------------------
+CREATE VIEW reservaciones.vw_agenda
+AS
+SELECT A.id_agenda,
+       A.fecha,
+       A.hora,
+       (SELECT COUNT(*)
+        FROM reservaciones.reservacion AS R
+        WHERE R.id_agenda = A.id_agenda) AS total_reservaciones,
+       (SELECT COUNT(*)
+        FROM reservaciones.reservacion AS R
+        WHERE R.id_agenda = A.id_agenda
+          AND R.estado IN ('pendiente', 'confirmada')) AS reservaciones_activas,
+       (SELECT ISNULL(SUM(R.num_personas), 0)
+        FROM reservaciones.reservacion AS R
+        WHERE R.id_agenda = A.id_agenda
+          AND R.estado IN ('pendiente', 'confirmada')) AS personas_esperadas
+FROM reservaciones.agenda AS A;
+GO
+
+-- ------------------------------------------------------------
 -- Menú que ve el cliente: solo platillos activos de menús aprobados
 -- ------------------------------------------------------------
 CREATE VIEW menu.vw_menu_aprobado
@@ -79,6 +120,44 @@ SELECT S.id_cuenta,
             - ROUND(S.subtotal * S.descuento_pct / 100.0, 2)
             + ROUND(S.subtotal * S.propina_pct / 100.0, 2) AS DECIMAL(10,2)) AS total
 FROM pedidos.vw_cuenta_subtotal AS S;
+GO
+
+-- ------------------------------------------------------------
+-- Recibos: cada cuenta cobrada con su mesa, mesero, cliente y pago.
+-- La usan el historial del cliente, el del mesero y el del gerente.
+-- cambio = recibido - total (queda NULL si se pagó con tarjeta)
+-- ------------------------------------------------------------
+CREATE VIEW pedidos.vw_recibos
+AS
+SELECT C.id_cuenta,
+       C.id_orden,
+       C.folio,
+       C.fecha,
+       M.numero_mesa,
+       O.id_mesero,
+       ME.nombre + ' ' + ME.apellido AS mesero,
+       O.id_cliente,
+       ISNULL((SELECT CL.nombre + ' ' + CL.apellido
+               FROM reservaciones.cliente AS CL
+               WHERE CL.id_cliente = O.id_cliente), 'Público general') AS cliente,
+       C.subtotal,
+       C.descuento_pct,
+       C.monto_descuento,
+       C.propina_pct,
+       C.monto_propina,
+       C.total,
+       FP.descripcion AS forma_pago,
+       P.recibido,
+       P.recibido - C.total AS cambio,
+       P.ultimos4,
+       (SELECT COUNT(*) FROM pedidos.factura AS F
+        WHERE F.id_cuenta = C.id_cuenta) AS tiene_factura
+FROM pedidos.vw_cuentas AS C
+     INNER JOIN pedidos.orden AS O ON O.id_orden = C.id_orden
+     INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
+     INNER JOIN personal.mesero AS ME ON ME.id_mesero = O.id_mesero
+     INNER JOIN pedidos.pago AS P ON P.id_cuenta = C.id_cuenta
+     INNER JOIN pedidos.forma_pago AS FP ON FP.id_forma_pago = P.id_forma_pago;
 GO
 
 -- ------------------------------------------------------------

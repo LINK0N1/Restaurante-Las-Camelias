@@ -166,7 +166,7 @@ GRANT EXECUTE ON pedidos.sp_corte_caja TO gerente;
 GRANT EXECUTE ON seguridad.sp_mi_usuario TO gerente;
 GO
 
--- MESEROS: solo ejecutan los procedimientos de su trabajo (mesas, órdenes, cobro)
+-- MESEROS: solo ejecutan los procedimientos de su trabajo (mesas, órdenes, cobro e historial de recibos)
 -- y leen el menú aprobado. No pueden leer ni escribir tablas directamente.
 GRANT EXECUTE ON seguridad.sp_mi_usuario TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_mesas_mesero TO leo, amaury, gigi, lupita, lionel;
@@ -179,24 +179,25 @@ GRANT EXECUTE ON pedidos.sp_detalle_orden TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_cancelar_orden TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_cobrar TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON pedidos.sp_solicitar_factura TO leo, amaury, gigi, lupita, lionel;
+GRANT EXECUTE ON pedidos.sp_mis_cobros TO leo, amaury, gigi, lupita, lionel;
+GRANT EXECUTE ON pedidos.sp_clientes_registrados TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON personal.sp_solicitar_permiso TO leo, amaury, gigi, lupita, lionel;
 GRANT EXECUTE ON personal.sp_mis_permisos TO leo, amaury, gigi, lupita, lionel;
 GRANT SELECT ON menu.vw_menu_aprobado TO leo, amaury, gigi, lupita, lionel;
 GO
 
--- CLIENTES: reservaciones, ordenar, pagar, recibo/factura y sus datos.
--- Igual que los meseros: solo procedimientos y el menú aprobado.
+-- CLIENTES: ven el menú, reservan, se sientan en una mesa, reciben la notificación de su recibo,
+-- consultan su historial de pagos, piden factura y actualizan sus datos.
+-- Pueden sentarse en una mesa libre (abrir mesa) y ver su mesa,
+-- pero NO ordenan y NO pagan: eso lo hace el mesero.
 GRANT EXECUTE ON seguridad.sp_mi_usuario TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_mesas_libres TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_abrir_mesa TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_mi_orden TO ana, carlos, sofia;
-GRANT EXECUTE ON pedidos.sp_agregar_platillo TO ana, carlos, sofia;
-GRANT EXECUTE ON pedidos.sp_quitar_platillo TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_detalle_orden TO ana, carlos, sofia;
-GRANT EXECUTE ON pedidos.sp_cancelar_orden TO ana, carlos, sofia;
-GRANT EXECUTE ON pedidos.sp_cobrar TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_solicitar_factura TO ana, carlos, sofia;
 GRANT EXECUTE ON pedidos.sp_mis_consumos TO ana, carlos, sofia;
+GRANT EXECUTE ON pedidos.sp_recibos_nuevos TO ana, carlos, sofia;
 GRANT EXECUTE ON reservaciones.sp_crear_reservacion TO ana, carlos, sofia;
 GRANT EXECUTE ON reservaciones.sp_cancelar_reservacion TO ana, carlos, sofia;
 GRANT EXECUTE ON reservaciones.sp_mis_reservaciones TO ana, carlos, sofia;

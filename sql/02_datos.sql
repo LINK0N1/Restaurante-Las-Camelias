@@ -101,11 +101,18 @@ INSERT INTO reservaciones.mesa (numero_mesa, zona, capacidad) VALUES
 (16, '3', 4),       (17, '4', 4),       (18, '4', 4),       (19, '4', 4),       (20, '4', 4);
 
 -- La mesa se elige cuando el cliente llega (por eso la reservación no tiene mesa)
-INSERT INTO reservaciones.reservacion (id_cliente, fecha_hora, num_personas, estado, creada) VALUES
-(1, '20261205 15:30', 4, 'cumplida',   '20261201 10:00'),
-(3, '20261206 21:00', 2, 'cancelada',  '20261203 18:20'),
-(2, '20261219 20:00', 6, 'confirmada', '20261207 11:00'),
-(3, '20261224 21:00', 2, 'confirmada', '20261207 12:30');
+-- Agenda: fechas y horas con reservaciones (id_agenda 1 a 4)
+INSERT INTO reservaciones.agenda (fecha, hora) VALUES
+('20261205', '15:30'),
+('20261206', '21:00'),
+('20261219', '20:00'),
+('20261224', '21:00');
+
+INSERT INTO reservaciones.reservacion (id_cliente, id_agenda, num_personas, estado, creada) VALUES
+(1, 1, 4, 'cumplida',   '20261201 10:00'),
+(3, 2, 2, 'cancelada',  '20261203 18:20'),
+(2, 3, 6, 'confirmada', '20261207 11:00'),
+(3, 4, 2, 'confirmada', '20261207 12:30');
 
 -- ------------------------------------------------------------
 -- pedidos
@@ -155,6 +162,9 @@ INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fec
 INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (5, 5, 10, 15, '20261206 14:20');
 INSERT INTO pedidos.cuenta (id_cuenta, id_orden, descuento_pct, propina_pct, fecha) VALUES (6, 6, 0, 20, '20261206 19:40');
 SET IDENTITY_INSERT pedidos.cuenta OFF;
+
+-- Las cuentas de ejemplo ya las vio el cliente (no salen como notificación nueva)
+UPDATE pedidos.cuenta SET visto_cliente = 1;
 
 INSERT INTO pedidos.pago (id_cuenta, id_forma_pago, recibido, ultimos4) VALUES
 (1, 1, 500.00, NULL),

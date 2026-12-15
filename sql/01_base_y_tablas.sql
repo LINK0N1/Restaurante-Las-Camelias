@@ -172,17 +172,28 @@ CREATE TABLE reservaciones.mesa
     CONSTRAINT CHK_mesa_capacidad CHECK (capacidad > 0)
 );
 
--- La reservación aparta fecha, hora y personas; la mesa se elige cuando el cliente llega
+-- Agenda: cada fecha y hora en que hay reservaciones. Aquí quedan registradas todas.
+CREATE TABLE reservaciones.agenda
+(
+    id_agenda  INT      NOT NULL IDENTITY,
+    fecha      DATE     NOT NULL,
+    hora       TIME(0)  NOT NULL,
+    CONSTRAINT PK_agenda PRIMARY KEY (id_agenda),
+    CONSTRAINT UQ_agenda_fecha_hora UNIQUE (fecha, hora)
+);
+
+-- La reservación aparta personas en una fecha y hora de la agenda; la mesa se elige cuando el cliente llega
 CREATE TABLE reservaciones.reservacion
 (
     id_reservacion  INT         NOT NULL IDENTITY,
     id_cliente      INT         NOT NULL,
-    fecha_hora      DATETIME    NOT NULL,
+    id_agenda       INT         NOT NULL,
     num_personas    INT         NOT NULL,
     estado          VARCHAR(10) NOT NULL CONSTRAINT DFT_reservacion_estado DEFAULT ('confirmada'),
     creada          DATETIME    NOT NULL CONSTRAINT DFT_reservacion_creada DEFAULT (GETDATE()),
     CONSTRAINT PK_reservacion PRIMARY KEY (id_reservacion),
     CONSTRAINT FK_reservacion_cliente FOREIGN KEY (id_cliente) REFERENCES reservaciones.cliente (id_cliente),
+    CONSTRAINT FK_reservacion_agenda FOREIGN KEY (id_agenda) REFERENCES reservaciones.agenda (id_agenda),
     CONSTRAINT CHK_reservacion_personas CHECK (num_personas > 0),
     CONSTRAINT CHK_reservacion_estado CHECK (estado IN ('pendiente', 'confirmada', 'cancelada', 'cumplida'))
 );
@@ -252,6 +263,7 @@ CREATE TABLE pedidos.cuenta
     propina_pct      INT      NOT NULL,
     fecha            DATETIME NOT NULL CONSTRAINT DFT_cuenta_fecha DEFAULT (GETDATE()),
     id_corte         INT      NULL,   -- se llena cuando el gerente hace el corte de caja
+    visto_cliente    BIT      NOT NULL CONSTRAINT DFT_cuenta_visto DEFAULT (0),  -- 0 = el cliente aún no ve la notificación de su recibo
     CONSTRAINT PK_cuenta PRIMARY KEY (id_cuenta),
     CONSTRAINT UQ_cuenta_orden UNIQUE (id_orden),
     CONSTRAINT FK_cuenta_orden FOREIGN KEY (id_orden) REFERENCES pedidos.orden (id_orden),
@@ -310,7 +322,7 @@ GO
 CREATE NONCLUSTERED INDEX idx_nc_orden_mesa     ON pedidos.orden (id_mesa);
 CREATE NONCLUSTERED INDEX idx_nc_orden_mesero   ON pedidos.orden (id_mesero);
 CREATE NONCLUSTERED INDEX idx_nc_cuenta_corte   ON pedidos.cuenta (id_corte);
-CREATE NONCLUSTERED INDEX idx_nc_reserv_fecha   ON reservaciones.reservacion (fecha_hora);
+CREATE NONCLUSTERED INDEX idx_nc_reserv_agenda  ON reservaciones.reservacion (id_agenda);
 CREATE NONCLUSTERED INDEX idx_nc_platillo_menu  ON menu.platillo (id_menu);
 CREATE NONCLUSTERED INDEX idx_nc_mesero_login   ON personal.mesero (login_sql);
 CREATE NONCLUSTERED INDEX idx_nc_cliente_login  ON reservaciones.cliente (login_sql);

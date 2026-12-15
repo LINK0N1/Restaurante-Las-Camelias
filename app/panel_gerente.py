@@ -38,6 +38,14 @@ class PanelGerente(ctk.CTkFrame):
         limpiar(self.work)
         s = ctk.CTkScrollableFrame(self.work, fg_color="transparent")
         s.pack(fill="both", expand=True)
+        try:
+            self.mostrar(seccion, s)
+        except pyodbc.Error as e:
+            # Si falla una consulta (por ejemplo, falta una vista), se ve el error en vez de una pantalla vacía
+            ctk.CTkLabel(s, text=f"No se pudo cargar {seccion}:\n{err_msg(e)}", text_color="#e11900",
+                         justify="left", wraplength=900).pack(anchor="w", pady=12)
+
+    def mostrar(self, seccion, s):
         {"Meseros": self.meseros, "Asistencia": self.asistencia, "Menús": self.menus,
          "Reportes": self.reportes, "Recibos": self.recibos, "Caja": self.caja}[seccion](s)
 
@@ -319,8 +327,9 @@ class PanelGerente(ctk.CTkFrame):
         titulo(s, "Recibos").pack(anchor="w")
         ctk.CTkLabel(s, text="Todas las cuentas cobradas por los meseros. Elige un mesero para ver solo las suyas.",
                      text_color=MUTED).pack(anchor="w", pady=(0, 8))
+        # Todos los meseros (aunque todavía no tengan recibos)
         meseros = [m.mesero for m in self.db.query(
-            "SELECT DISTINCT mesero FROM pedidos.vw_recibos ORDER BY mesero")]
+            "SELECT nombre + ' ' + apellido AS mesero FROM personal.mesero ORDER BY nombre, apellido")]
         opciones = ["Todos"] + meseros
         if getattr(self, "filtro_mesero", "Todos") not in opciones:
             self.filtro_mesero = "Todos"

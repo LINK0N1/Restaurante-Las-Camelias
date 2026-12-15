@@ -7,9 +7,9 @@ Cada persona entra con **su propio usuario de SQL Server** y ve solo lo que le c
 | Rol | Qué hace |
 |---|---|
 | **Administrador** | Crea usuarios (LOGIN + USER + permisos), los habilita o deshabilita, cambia contraseñas, respalda y restaura la base. |
-| **Gerente** | Administra meseros, sueldos, asistencias y permisos; aprueba o desaprueba menús y cambia precios; ve reportes (quién vendió más y menos, platillos, faltas) y hace el corte de caja. |
-| **Mesero** | Ve las mesas de su zona, abre mesas (también a clientes con reservación), toma la orden, cobra y entrega recibo o factura. Puede pedir permiso para faltar. |
-| **Cliente** | Reserva mesa, llega a su mesa, ordena, paga, ve sus recibos, pide factura y actualiza sus datos. |
+| **Gerente** | Administra meseros, sueldos, asistencias y permisos; aprueba o desaprueba menús y cambia precios; ve reportes (quién vendió más y menos, platillos, faltas), los recibos de todos los meseros y hace el corte de caja. |
+| **Mesero** | Ve las mesas de su zona, abre mesas (a clientes con reservación, a clientes registrados o a público general), toma la orden y **es el único que cobra** (efectivo con cambio o tarjeta). Ve el historial de los recibos que ha cobrado y puede pedir permiso para faltar. |
+| **Cliente** | Se sienta en una mesa libre (abre mesa) y ve lo que le han servido, ve el menú, reserva y cancela reservaciones, **recibe una notificación con su recibo** cuando el mesero le cobra, ve su historial de pagos, pide factura y actualiza sus datos. No ordena ni paga desde la app. |
 
 ```
  Mesero 1 ─┐
@@ -24,7 +24,7 @@ Cada persona entra con **su propio usuario de SQL Server** y ve solo lo que le c
 
 | Archivo | Contenido |
 |---|---|
-| `sql/01_base_y_tablas.sql` | Crea la base `RestauranteTontotiuh`, los 5 esquemas y las 18 tablas. **Borra la base si ya existía.** |
+| `sql/01_base_y_tablas.sql` | Crea la base `RestauranteTontotiuh`, los 5 esquemas y las 19 tablas. **Borra la base si ya existía.** |
 | `sql/02_datos.sql` | Datos de prueba: zonas, meseros, mesas, menú, clientes, ventas de días anteriores y dos mesas ocupadas. |
 | `sql/03_vistas.sql` | Vistas: estado de las mesas, menú aprobado y todos los reportes del gerente. |
 | `sql/04_procedimientos.sql` | Procedimientos almacenados que usa la interfaz (con transacciones COMMIT / ROLLBACK). |
@@ -32,7 +32,7 @@ Cada persona entra con **su propio usuario de SQL Server** y ve solo lo que le c
 | `sql/06_respaldo_y_restauracion.sql` | BACKUP y RESTORE a mano (lo mismo que hace el panel del administrador). |
 | `app/main.py` | Inicio de sesión; abre el panel según el rol. |
 | `app/panel_admin.py`, `panel_gerente.py`, `panel_mesero.py`, `panel_cliente.py` | Un panel por rol. |
-| `app/orden.py` | Pantalla de la orden (menú + “Tu orden” + cobro). La usan mesero y cliente. |
+| `app/orden.py` | Pantalla de la orden (menú + “Tu orden” + cobro) del mesero; al cliente solo le muestra el menú. También arma los recibos del historial. |
 | `app/ui.py` | Diseño compartido: colores, botones, tablas, recibo y diálogo de pago. |
 | `app/db.py` | Conexión a SQL Server. |
 | `app/permisos.py` | Los mismos GRANT de `05_usuarios.sql`; el administrador los usa al crear usuarios. |
@@ -110,14 +110,14 @@ También se puede probar el usuario en SSMS: *Connect → Database Engine → SQ
 
 # Esquema de base de datos
 
-18 tablas en 5 esquemas de SQL Server. Cada esquema agrupa las tablas de un sistema del pizarrón, y los permisos se dan por esquema o por procedimiento.
+19 tablas en 5 esquemas de SQL Server. Cada esquema agrupa las tablas de un sistema del pizarrón, y los permisos se dan por esquema o por procedimiento.
 
 **Sin ciclos:** las relaciones forman un árbol; entre dos tablas hay un solo camino, así ningún dato se puede obtener por dos rutas. **Sin datos derivados:** montos, totales y estados se calculan en vistas.
 
 **Colores por esquema:** gris `seguridad` · azul `personal` · ocre `menu` · verde `reservaciones` · vino `pedidos`
 N = muchos · 1 = uno · PK llave primaria · FK llave foránea · PF ambas
 
-![Modelo lógico de Restaurante Tontotiuh: 18 tablas en 5 esquemas](docs/esquema_bd.png)
+![Modelo lógico de Restaurante Tontotiuh: 19 tablas en 5 esquemas](docs/esquema_bd.png)
 
 ![Modelo entidad-relación (Chen)](docs/MER_Chen_Restaurante_Tontotiuh.png)
 
@@ -132,7 +132,7 @@ La orden es el centro: une mesa, mesero y, si se identificó, al cliente; de ell
 | `seguridad` | Usuarios creados en SQL Server | bitacora_admin | Administrador |
 | `personal` | BD Restaurant | gerente, mesero, asistencia, historial_sueldo | Gerente |
 | `menu` | BD Restaurant | menu, platillo, historial_precio | Gerente |
-| `reservaciones` | Sistema de reservaciones | cliente, mesa, reservacion | Cliente (vía procedimientos) |
+| `reservaciones` | Sistema de reservaciones | cliente, mesa, agenda, reservacion | Cliente (vía procedimientos) |
 | `pedidos` | Proyecto pedidos / cuenta | orden, contiene, cuenta, pago, forma_pago, factura, corte_caja | Mesero y cliente (vía procedimientos); gerente hace el corte |
 
 ## Usuarios y permisos
@@ -147,8 +147,8 @@ Igual que el ejemplo de clase: **CREATE LOGIN** (servidor) → **CREATE USER** (
 |---|---|---|
 | **Administrador** | Login en el rol de servidor `sysadmin` (entra a la base como `dbo`) | Todo: crear logins y usuarios, BACKUP y RESTORE. Cada acción queda en `seguridad.bitacora_admin`. |
 | **Gerente** | Login con base por defecto `RestauranteTontotiuh` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` en `personal` y `menu`; `EXECUTE` de sus procedimientos; `SELECT` en `pedidos` y `reservaciones` (reportes); `EXECUTE` de `sp_corte_caja`. No modifica cuentas cobradas. |
-| **Mesero** | Usuario de la base | Solo `EXECUTE` de los procedimientos de mesas, órdenes, cobro y permisos, y `SELECT` del menú aprobado. No lee tablas directamente. |
-| **Cliente** | Usuario de la base | Solo `EXECUTE` de los procedimientos de reservaciones, su orden, cobro, consumos y datos, y `SELECT` del menú aprobado. |
+| **Mesero** | Usuario de la base | Solo `EXECUTE` de los procedimientos de mesas, órdenes, cobro, historial de cobros y permisos, y `SELECT` del menú aprobado. No lee tablas directamente. |
+| **Cliente** | Usuario de la base | Solo `EXECUTE` de los procedimientos de reservaciones, abrir mesa y ver su mesa, recibos (notificación, historial y factura) y datos, y `SELECT` del menú aprobado. No puede ordenar ni cobrar. |
 
 > RESTORE se ejecuta desde `master` y con la base en `SINGLE_USER`, por eso el panel del administrador abre una segunda conexión a `master` para respaldar y restaurar.
 
@@ -159,8 +159,11 @@ Se calculan con lo que ya está guardado, así nunca se desfasan. Ni los montos 
 | Vista | Responde |
 |---|---|
 | `reservaciones.vw_estado_mesas` | Si cada mesa está libre u ocupada |
+| `reservaciones.vw_reservaciones` | Cada reservación con su fecha y hora tomadas de la agenda |
+| `reservaciones.vw_agenda` | Cuántas reservaciones y personas hay en cada fecha y hora |
 | `menu.vw_menu_aprobado` | Platillos que se pueden pedir (activos y de menús aprobados) |
 | `pedidos.vw_cuentas` | Subtotal, descuento, propina, total y folio de cada cuenta (desde el detalle y los porcentajes) |
+| `pedidos.vw_recibos` | Cada recibo con mesa, mesero, cliente, forma de pago y cambio (historial del cliente, del mesero y del gerente) |
 | `pedidos.vw_corte_dia` | Efectivo, tarjeta, propinas y órdenes cobradas sin corte |
 | `pedidos.vw_cortes` | Cortes de caja anteriores, con sus totales sumados de sus cuentas |
 | `personal.vw_ventas_mesero` / `vw_ventas_mesero_hoy` | Quién vendió más y quién menos (histórico y de hoy) |
@@ -172,8 +175,10 @@ Se calculan con lo que ya está guardado, así nunca se desfasan. Ni los montos 
 
 | Procedimiento | Qué protege el ROLLBACK |
 |---|---|
+| `reservaciones.sp_crear_reservacion` | La fecha y hora se registran en la agenda y la reservación se liga a ella; si algo falla, no queda ninguna de las dos. |
 | `pedidos.sp_abrir_mesa` | Si dos meseros abren la misma mesa al mismo tiempo, se deshace la segunda orden. |
-| `pedidos.sp_cobrar` | Cuenta + pago + orden pagada van juntos; si el total que calcula la vista no coincide con lo cobrado, no se guarda nada. |
+| `pedidos.sp_recibos_nuevos` | El cliente ve sus recibos nuevos y se marcan como vistos en la misma transacción. |
+| `pedidos.sp_cobrar` | Solo el mesero cobra. Cuenta + pago + orden pagada van juntos; si el total que calcula la vista no coincide con lo cobrado, no se guarda nada. |
 | `pedidos.sp_corte_caja` | Si alguien cobra mientras se hace el corte, se deshace y se pide repetirlo. |
 | `personal.sp_guardar_mesero`, `menu.sp_guardar_platillo` | El cambio y su registro en el historial se guardan juntos. |
 
@@ -182,6 +187,7 @@ Se calculan con lo que ya está guardado, así nunca se desfasan. Ni los montos 
 - **Relación N:N → tabla.** Orden y platillo son N:N, así que la relación *Contiene* es la tabla `pedidos.contiene`, con las FK `id_orden` e `id_platillo` (juntas son la PK) y los atributos `cantidad` y `precio_unitario`.
 - **El precio se congela en `contiene.precio_unitario`.** Si el gerente cambia un precio, las cuentas viejas no cambian.
 - **Sin ciclos.** Se quitaron las tablas `zona` y `usuario`: la zona es un atributo de `mesa` y `mesero`, y cada persona guarda su `login_sql` (el rol sale de la tabla donde está). La reservación aparta fecha, hora y personas, y la mesa se elige al llegar. El gerente solo se relaciona con el corte de caja (con un solo gerente, quien aprueba o cambia siempre es él).
+- **Agenda.** Todas las reservaciones quedan registradas en `reservaciones.agenda` (una fila por fecha y hora, sin repetirse). La reservación solo guarda `id_agenda`, así la fecha y la hora no se repiten en cada reservación. Es 1:N, por eso no se vuelve tabla intermedia.
 - **El estado de la mesa se calcula, no se guarda** (`vw_estado_mesas`).
 - **Sin datos derivados.** `cuenta` solo guarda los porcentajes; subtotal, montos y total los calcula `vw_cuentas`. `corte_caja` solo guarda quién y cuándo; sus totales los suma `vw_cortes`.
 - **`pago`** (uno por cuenta) guarda la forma de pago, el efectivo recibido y los últimos 4 dígitos; el monto y la fecha son los de la cuenta.

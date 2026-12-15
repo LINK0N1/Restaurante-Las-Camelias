@@ -2,7 +2,7 @@
 
 Diseño de la base `RestauranteTontotiuh` (SQL Server) para el sistema con cuatro tipos de usuario: **administrador**, **gerente**, **mesero** y **cliente**.
 
-- 18 tablas agrupadas en 5 esquemas de SQL Server.
+- 19 tablas agrupadas en 5 esquemas de SQL Server.
 - **Sin ciclos:** entre dos tablas hay un solo camino de relaciones, así ningún dato se puede obtener por dos rutas distintas.
 - **Sin datos derivados:** montos, totales y estados se calculan en vistas.
 - Cada usuario recibe permisos (GRANT) por esquema o por procedimiento.
@@ -28,7 +28,7 @@ Diseño de la base `RestauranteTontotiuh` (SQL Server) para el sistema con cuatr
 | `seguridad` | Usuarios creados en SQL Server | `bitacora_admin` | Administrador |
 | `personal` | BD Restaurant | `gerente`, `mesero`, `asistencia`, `historial_sueldo` | Gerente |
 | `menu` | BD Restaurant | `menu`, `platillo`, `historial_precio` | Gerente |
-| `reservaciones` | Sistema de reservaciones | `cliente`, `mesa`, `reservacion` | Cliente (vía procedimientos) |
+| `reservaciones` | Sistema de reservaciones | `cliente`, `mesa`, `agenda`, `reservacion` | Cliente (vía procedimientos) |
 | `pedidos` | Proyecto pedidos / cuenta | `orden`, `contiene`, `cuenta`, `pago`, `forma_pago`, `factura`, `corte_caja` | Mesero y cliente (vía procedimientos); gerente hace el corte |
 
 Los usuarios son LOGINs de SQL Server; cada persona guarda el nombre de su login en `login_sql`.
@@ -113,10 +113,15 @@ erDiagram
         varchar zona "1 | 2 | 3 | 4 | Terraza"
         int capacidad
     }
+    agenda {
+        int id_agenda PK
+        date fecha "UQ con hora"
+        time hora
+    }
     reservacion {
         int id_reservacion PK
         int id_cliente FK
-        datetime fecha_hora
+        int id_agenda FK
         int num_personas
         varchar estado "pendiente | confirmada | cancelada | cumplida"
         datetime creada
@@ -144,6 +149,7 @@ erDiagram
         int propina_pct "0 a 25"
         datetime fecha
         int id_corte FK "NULL hasta el corte"
+        bit visto_cliente "0 = notificación pendiente"
     }
     pago {
         int id_pago PK
@@ -181,6 +187,7 @@ erDiagram
     mesa       ||--o{ orden : "recibe"
     cliente    |o--o{ orden : "pide"
     cliente    ||--o{ reservacion : "hace"
+    agenda     ||--o{ reservacion : "se registra en"
     orden      ||--o{ contiene : "id_orden"
     platillo   ||--o{ contiene : "id_platillo"
     menu       ||--o{ platillo : "incluye"
@@ -318,13 +325,21 @@ Convenciones: **PK** llave primaria · **FK** llave foránea · **UQ** único ·
 
 Si la mesa está libre u ocupada **no se guarda**: lo calcula `vw_estado_mesas`.
 
-**`reservaciones.reservacion`**: aparta fecha, hora y personas. La mesa se elige cuando el cliente llega (al abrir la orden).
+**`reservaciones.agenda`**: cada fecha y hora en que hay reservaciones. Aquí quedan registradas todas: una fila de agenda puede tener muchas reservaciones. La crea `sp_crear_reservacion` la primera vez que alguien reserva en esa fecha y hora.
+
+| Columna | Tipo | Llave | Notas |
+|---|---|---|---|
+| id_agenda | INT | PK | |
+| fecha | DATE | UQ (`fecha`, `hora`) | |
+| hora | TIME(0) | UQ (`fecha`, `hora`) | |
+
+**`reservaciones.reservacion`**: aparta personas en una fecha y hora de la agenda. La mesa se elige cuando el cliente llega (al abrir la orden). `vw_reservaciones` la junta con la agenda y arma `fecha_hora`.
 
 | Columna | Tipo | Llave | Notas |
 |---|---|---|---|
 | id_reservacion | INT | PK | |
 | id_cliente | INT | FK → `reservaciones.cliente` | |
-| fecha_hora | DATETIME | | |
+| id_agenda | INT | FK → `reservaciones.agenda` | Fecha y hora de la reservación |
 | num_personas | INT | | Personas esperadas |
 | estado | VARCHAR(10) | | `pendiente`, `confirmada`, `cancelada`, `cumplida` |
 | creada | DATETIME | | DEFAULT GETDATE() |
@@ -363,6 +378,7 @@ Si la mesa está libre u ocupada **no se guarda**: lo calcula `vw_estado_mesas`.
 | propina_pct | INT | | CHECK 0–25 |
 | fecha | DATETIME | | DEFAULT GETDATE() |
 | id_corte | INT | FK → `pedidos.corte_caja` | NULL hasta que se hace el corte |
+| visto_cliente | BIT | | DEFAULT 0. Cuando el mesero cobra queda en 0; `sp_recibos_nuevos` le muestra el recibo al cliente (notificación) y lo pone en 1 |
 
 **`pedidos.pago`**: un pago por cuenta. El monto y la fecha son los de la cuenta.
 
@@ -402,7 +418,7 @@ Si la mesa está libre u ocupada **no se guarda**: lo calcula `vw_estado_mesas`.
 
 ## 4. Relaciones
 
-16 relaciones entre 17 tablas conectadas (la N:N *Contiene* cuenta dos veces porque es la tabla `contiene` con dos FK) (más `bitacora_admin`, que no se relaciona): es un **árbol**, no hay ciclos.
+17 relaciones entre 18 tablas conectadas (la N:N *Contiene* cuenta dos veces porque es la tabla `contiene` con dos FK) (más `bitacora_admin`, que no se relaciona): es un **árbol**, no hay ciclos.
 
 | Tabla hija (N) | FK | Tabla padre (1) | Relación | Cardinalidad |
 |---|---|---|---|---|
@@ -412,6 +428,7 @@ Si la mesa está libre u ocupada **no se guarda**: lo calcula `vw_estado_mesas`.
 | orden | id_mesa | mesa | Recibe | N : 1 |
 | orden | id_cliente | cliente | Pide | N : 0..1 |
 | reservacion | id_cliente | cliente | Hace | N : 1 |
+| reservacion | id_agenda | agenda | Se registra en | N : 1 |
 | contiene | id_orden | orden | Contiene (N:N) | N : 1 |
 | contiene | id_platillo | platillo | Contiene (N:N) | N : 1 |
 | platillo | id_menu | menu | Incluye | N : 1 |
@@ -442,8 +459,8 @@ Igual que el ejemplo de clase: **CREATE LOGIN** (servidor) → **CREATE USER** (
 |---|---|---|---|
 | **Administrador** | Login en el rol de servidor `sysadmin` (entra a la base como `dbo`) | Crear logins y usuarios, habilitarlos o deshabilitarlos, cambiar contraseñas, BACKUP y RESTORE. Todo se registra en `seguridad.bitacora_admin`. | Su panel no muestra la operación del restaurante. |
 | **Gerente** | Login con base por defecto `RestauranteTontotiuh` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` y `EXECUTE` en `personal` y `menu` (meseros, sueldos, zonas, asistencias y permisos, aprobar menús, precios). `SELECT` en `pedidos` y `reservaciones` (reportes). `EXECUTE` de `sp_corte_caja`. | Crear logins, restaurar, entrar a otras bases, modificar cuentas cobradas. |
-| **Mesero** | Usuario de la base | `EXECUTE` de los procedimientos de mesas, órdenes, cobro, factura y permisos; `SELECT` de `menu.vw_menu_aprobado`. Solo mesas de su zona. | Leer tablas directamente, ver sueldos, asistencias o reportes, cambiar precios. |
-| **Cliente** | Usuario de la base | `EXECUTE` de los procedimientos de reservaciones, su orden, cobro, factura, consumos y datos; `SELECT` de `menu.vw_menu_aprobado`. | Ver datos de personal o de otros clientes. |
+| **Mesero** | Usuario de la base | `EXECUTE` de los procedimientos de mesas, órdenes, cobro (es el único que cobra), historial de sus cobros, factura y permisos; `SELECT` de `menu.vw_menu_aprobado`. Solo mesas de su zona. | Leer tablas directamente, ver sueldos, asistencias o reportes, cambiar precios. |
+| **Cliente** | Usuario de la base | `EXECUTE` de los procedimientos de reservaciones, abrir mesa (sentarse) y ver su mesa, notificación de recibos, historial de pagos, factura y datos; `SELECT` de `menu.vw_menu_aprobado`. | Ordenar o pagar (lo hace el mesero); ver datos de personal o de otros clientes. |
 
 Los permisos se dan directo a cada usuario con GRANT. La misma lista está en `app/permisos.py` para cuando el administrador crea un usuario desde la app. Si un usuario está habilitado lo decide SQL Server (`ALTER LOGIN … ENABLE / DISABLE`).
 
@@ -458,8 +475,11 @@ Los permisos se dan directo a cada usuario con GRANT. La misma lista está en `a
 | Vista | Responde | Sale de |
 |---|---|---|
 | `reservaciones.vw_estado_mesas` | Si cada mesa está libre u ocupada | mesa, orden |
+| `reservaciones.vw_reservaciones` | Cada reservación con su fecha y hora de la agenda | reservacion, agenda |
+| `reservaciones.vw_agenda` | Cuántas reservaciones y personas hay en cada fecha y hora | agenda, reservacion |
 | `menu.vw_menu_aprobado` | Platillos que se pueden pedir (activos y de menús aprobados) | platillo, menu |
 | `pedidos.vw_cuenta_subtotal` / `pedidos.vw_cuentas` | Subtotal, descuento, propina, total y folio de cada cuenta | cuenta, contiene |
+| `pedidos.vw_recibos` | Cada recibo con mesa, mesero, cliente, forma de pago, recibido y cambio | vw_cuentas, orden, mesa, mesero, cliente, pago, forma_pago |
 | `pedidos.vw_corte_dia` | Efectivo, tarjeta, propinas y órdenes cobradas que aún no tienen corte | vw_cuentas, pago |
 | `pedidos.vw_cortes` | Cortes de caja anteriores, con totales sumados de sus cuentas | corte_caja, vw_cuentas, pago, gerente |
 | `personal.vw_ventas_mesero` | Quién vendió más y quién menos (todo el historial) | mesero, orden, vw_cuentas |
@@ -481,7 +501,7 @@ Los permisos se dan directo a cada usuario con GRANT. La misma lista está en `a
 | Ciclo | Cómo se rompió |
 |---|---|
 | Mesero → Zona → Mesa → Orden → Mesero | Ya no hay tabla `zona`: la zona es un atributo de `mesa` y de `mesero` (con CHECK de valores válidos). |
-| Cliente → Reservación → Mesa → Orden → Cliente | La reservación ya no tiene mesa: aparta fecha, hora y personas, y la mesa se elige al llegar. |
+| Cliente → Reservación → Mesa → Orden → Cliente | La reservación ya no tiene mesa: aparta personas en una fecha y hora de la agenda, y la mesa se elige al llegar. |
 | Usuario → Gerente / Mesero / Cliente → … → Usuario | Ya no hay tabla `usuario`: cada persona guarda su `login_sql` y el rol sale de la tabla donde está. |
 | Gerente → Asistencia / Historiales / Menú → … → Gerente | Con un solo gerente, quien aprueba o cambia siempre es él; solo se guarda quién hizo cada corte de caja. |
 

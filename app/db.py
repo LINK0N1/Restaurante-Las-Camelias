@@ -87,7 +87,12 @@ class Db:
         """Ejecuta un procedimiento almacenado y devuelve sus filas (si las hay)."""
         cur = self.cn.cursor()
         cur.execute(f"EXEC {sp} " + ",".join("?" * len(params)), params)
-        return cur.fetchall() if cur.description else []
+        filas = cur.fetchall() if cur.description else []
+        # Se leen los resultados que sigan para que el procedimiento termine completo
+        # (por ejemplo sp_recibos_nuevos: primero regresa los recibos y después los marca como vistos)
+        while cur.nextset():
+            pass
+        return filas
 
     def query(self, sql, *params):
         """SELECT normal (vistas y tablas que el usuario tiene permiso de leer)."""

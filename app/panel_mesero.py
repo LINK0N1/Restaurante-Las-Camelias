@@ -1,5 +1,6 @@
-"""Panel del mesero: sus mesas (libre / reservada / ocupada), abrir mesa, tomar la orden y cobrar.
-También puede pedir permiso para faltar un día."""
+"""Panel del mesero: sus mesas (libre / ocupada), abrir mesa (con reservación o cliente registrado),
+tomar la orden y cobrar. Al cobrar, el cliente registrado recibe la notificación de su recibo.
+También ve el historial de los recibos que ha cobrado y puede pedir permiso para faltar un día."""
 from datetime import date
 from tkinter import messagebox
 
@@ -7,9 +8,10 @@ import customtkinter as ctk
 import pyodbc
 
 from db import err_msg
-from orden import OrdenView
-from ui import (CARD, EMOJI_FONT, F, INK, MUTED, RED, TopBar, boton, clickable, entrada,
-                etiqueta_estado, fmt_fecha, limpiar, parse_fecha, tabla, titulo, vacio)
+from orden import OrdenView, datos_recibo
+from ui import (CARD, EMOJI_FONT, F, INK, MUTED, RED, ReceiptWindow, TopBar, boton, clickable,
+                entrada, etiqueta_estado, fmt_fecha, limpiar, money, parse_fecha, stat, tabla,
+                titulo, vacio)
 
 
 def estado_mesa(r):
@@ -26,8 +28,10 @@ class PanelMesero(ctk.CTkFrame):
 
         top = TopBar(self, app, f"Mesero · Zona {self.yo.zona}")
         top.pack(fill="x")
+        boton(top.extra, "Mis cobros", lambda: HistorialCobros(self), oscuro=False, height=36,
+              corner_radius=18).pack(side="left", padx=4)
         boton(top.extra, "Pedir permiso", self.pedir_permiso, oscuro=False, height=36,
-              corner_radius=18).pack()
+              corner_radius=18).pack(side="left", padx=4)
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=16, pady=16)
@@ -95,6 +99,16 @@ class PanelMesero(ctk.CTkFrame):
             self.combo.set(opciones[0])
             self.combo.pack(pady=(2, 12))
 
+        # Si no hay reservación, puede elegir un cliente registrado para enviarle su recibo
+        self.clientes = self.db.call("pedidos.sp_clientes_registrados")
+        opciones_c = ["Público general (sin cliente)"] + [f"{c.cliente} · {c.email}" for c in self.clientes]
+        ctk.CTkLabel(card, text="Cliente registrado (recibe su recibo en la app)", text_color=MUTED).pack()
+        self.combo_cliente = ctk.CTkComboBox(card, values=opciones_c, width=300, height=40, state="readonly",
+                                             corner_radius=8, border_width=0, fg_color="#eeeeee",
+                                             button_color="#eeeeee")
+        self.combo_cliente.set(opciones_c[0])
+        self.combo_cliente.pack(pady=(2, 12))
+
         self.ent = entrada(card, "Número de personas")
         self.ent.configure(justify="center")
         self.ent.pack()
@@ -106,6 +120,11 @@ class PanelMesero(ctk.CTkFrame):
             return None
         i = self.combo.cget("values").index(self.combo.get()) - 1
         return self.reservas[i]
+
+    def cliente_elegido(self):
+        opciones = self.combo_cliente.cget("values")
+        i = opciones.index(self.combo_cliente.get())
+        return self.clientes[i - 1].id_cliente if i > 0 else None
 
     def elegir_reserva(self, _=None):
         r = self.reserva_elegida()
@@ -122,7 +141,9 @@ class PanelMesero(ctk.CTkFrame):
         r = self.reserva_elegida()
         id_res = r.id_reservacion if r is not None else None
         try:
-            self.db.call("pedidos.sp_abrir_mesa", self.mesa.id_mesa, n, id_res)
+            # Si eligió reservación, el cliente sale de ella; si no, el elegido en la lista
+            id_cli = None if id_res is not None else self.cliente_elegido()
+            self.db.call("pedidos.sp_abrir_mesa", self.mesa.id_mesa, n, id_res, id_cli)
         except pyodbc.Error as e:
             return messagebox.showerror("No se pudo abrir la mesa", err_msg(e))
         self.refrescar_mesa_actual()
@@ -142,7 +163,7 @@ class PanelMesero(ctk.CTkFrame):
             messagebox.showerror("Error", err_msg(e) if isinstance(e, pyodbc.Error) else "La mesa ya no tiene orden.")
             return self.terminar()
         self.reset_work()
-        sub = f"Cliente: {orden.cliente}" if orden.cliente else f"{orden.num_personas} personas"
+        sub = (f"Cliente: {orden.cliente}" if orden.cliente else "Público general") + f" · {orden.num_personas} personas"
         OrdenView(self.work, self.db, orden, self.mesa.numero_mesa, f"{self.yo.nombre} {self.yo.apellido}",
                   True, self.terminar, sub).pack(fill="both", expand=True)
 
@@ -194,3 +215,43 @@ class PermisoDialog(ctk.CTkToplevel):
         self.err.configure(text="")
         self.motivo.delete(0, "end")
         self.cargar()
+
+
+class HistorialCobros(ctk.CTkToplevel):
+    """Todos los recibos que ha cobrado el mesero (pedidos.sp_mis_cobros)."""
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.db = panel.db
+        self.title("Mis cobros")
+        self.geometry("1000x640")
+        self.after(100, self.grab_set)
+        titulo(self, "Mis cobros", 22).pack(anchor="w", padx=24, pady=(20, 0))
+        ctk.CTkLabel(self, text="Recibos de todas las cuentas que has cobrado.",
+                     text_color=MUTED).pack(anchor="w", padx=24)
+        self.cuerpo = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.cuerpo.pack(fill="both", expand=True, padx=18, pady=12)
+        self.cargar()
+
+    def cargar(self):
+        limpiar(self.cuerpo)
+        try:
+            cobros = self.db.call("pedidos.sp_mis_cobros")
+        except pyodbc.Error as e:
+            return messagebox.showerror("Error", err_msg(e), parent=self)
+        resumen = ctk.CTkFrame(self.cuerpo, fg_color="transparent")
+        resumen.pack(fill="x", pady=(0, 12))
+        stat(resumen, "Cobros", str(len(cobros))).pack(side="left", padx=(0, 10))
+        stat(resumen, "Propinas", money(sum(float(c.monto_propina) for c in cobros))).pack(side="left", padx=(0, 10))
+        stat(resumen, "Total cobrado", money(sum(float(c.total) for c in cobros)), True).pack(side="left")
+        filas = [[fmt_fecha(c.fecha), c.folio, f"Mesa {c.numero_mesa}", c.cliente,
+                  f"Tarjeta ****{c.ultimos4}" if c.ultimos4 else c.forma_pago,
+                  money(c.cambio) if c.cambio is not None else "—", money(c.total)] for c in cobros]
+        tabla(self.cuerpo, [("Fecha", 120, "w"), ("Recibo", 60, "w"), ("Mesa", 60, "w"), ("Cliente", 150, "w"),
+                            ("Pago", 120, "w"), ("Cambio", 80, "e"), ("Total", 90, "e")], filas,
+              lambda i: [("Ver recibo", lambda c=cobros[i]: self.ver(c), True)]).pack(fill="x")
+
+    def ver(self, c):
+        try:
+            ReceiptWindow(self, datos_recibo(self.db, c))
+        except pyodbc.Error as e:
+            messagebox.showerror("Error", err_msg(e), parent=self)

@@ -1,6 +1,6 @@
 
 """Panel del gerente: meseros y sueldos, asistencias y permisos, aprobar menús y cambiar precios,
-reportes (ventas por mesero, platillos, asistencia) y corte de caja."""
+reportes (ventas por mesero, platillos, asistencia), recibos de todos los meseros y corte de caja."""
 from datetime import date
 from tkinter import messagebox
 
@@ -8,10 +8,11 @@ import customtkinter as ctk
 import pyodbc
 
 from db import err_msg
-from ui import (CARD, F, INK, MUTED, Chips, FormDialog, TopBar, boton, entrada,
+from orden import datos_recibo
+from ui import (CARD, F, INK, MUTED, Chips, FormDialog, ReceiptWindow, TopBar, boton, entrada,
                 etiqueta_estado, fmt_fecha, limpiar, money, parse_fecha, stat, tabla, titulo)
 
-SECCIONES = ["Meseros", "Asistencia", "Menús", "Reportes", "Caja"]
+SECCIONES = ["Meseros", "Asistencia", "Menús", "Reportes", "Recibos", "Caja"]
 TIPOS = {"Sin registro": None, "Asistió": "asistio", "Retardo": "retardo", "Falta": "falta", "Permiso": "permiso"}
 TIPO_TXT = {v: k for k, v in TIPOS.items()}
 ZONAS = ["1", "2", "3", "4", "Terraza"]          # las mismas del CHECK de mesa y mesero
@@ -38,7 +39,7 @@ class PanelGerente(ctk.CTkFrame):
         s = ctk.CTkScrollableFrame(self.work, fg_color="transparent")
         s.pack(fill="both", expand=True)
         {"Meseros": self.meseros, "Asistencia": self.asistencia, "Menús": self.menus,
-         "Reportes": self.reportes, "Caja": self.caja}[seccion](s)
+         "Reportes": self.reportes, "Recibos": self.recibos, "Caja": self.caja}[seccion](s)
 
     def recargar(self):
         self.ir(self.seccion)
@@ -311,6 +312,46 @@ class PanelGerente(ctk.CTkFrame):
     def cambiar_reporte(self, v):
         self.reporte = v
         self.recargar()
+
+    # ------------------------- RECIBOS -------------------------
+    def recibos(self, s):
+        """Recibos de todos los meseros (vista pedidos.vw_recibos), con filtro por mesero."""
+        titulo(s, "Recibos").pack(anchor="w")
+        ctk.CTkLabel(s, text="Todas las cuentas cobradas por los meseros. Elige un mesero para ver solo las suyas.",
+                     text_color=MUTED).pack(anchor="w", pady=(0, 8))
+        meseros = [m.mesero for m in self.db.query(
+            "SELECT DISTINCT mesero FROM pedidos.vw_recibos ORDER BY mesero")]
+        opciones = ["Todos"] + meseros
+        if getattr(self, "filtro_mesero", "Todos") not in opciones:
+            self.filtro_mesero = "Todos"
+        Chips(s, opciones, self.cambiar_filtro_mesero, value=self.filtro_mesero).pack(anchor="w", pady=(0, 12))
+        sql = ("SELECT id_cuenta, id_orden, folio, fecha, numero_mesa, mesero, cliente, subtotal, descuento_pct, "
+               "monto_descuento, propina_pct, monto_propina, total, forma_pago, recibido, cambio, ultimos4, "
+               "tiene_factura FROM pedidos.vw_recibos")
+        if self.filtro_mesero == "Todos":
+            filas = self.db.query(sql + " ORDER BY fecha DESC")
+        else:
+            filas = self.db.query(sql + " WHERE mesero = ? ORDER BY fecha DESC", self.filtro_mesero)
+        k = ctk.CTkFrame(s, fg_color="transparent")
+        k.pack(fill="x", pady=(0, 12))
+        stat(k, "Recibos", str(len(filas))).pack(side="left", padx=(0, 8))
+        stat(k, "Propinas", money(sum(float(r.monto_propina) for r in filas))).pack(side="left", padx=8)
+        stat(k, "Total cobrado", money(sum(float(r.total) for r in filas)), destacado=True).pack(side="left", padx=8)
+        tabla(s, [("Fecha", 120, "w"), ("Recibo", 60, "w"), ("Mesa", 60, "w"), ("Mesero", 140, "w"),
+                  ("Cliente", 140, "w"), ("Pago", 110, "w"), ("Total", 90, "e")],
+              [[fmt_fecha(r.fecha), r.folio, f"Mesa {r.numero_mesa}", r.mesero, r.cliente,
+                f"Tarjeta ****{r.ultimos4}" if r.ultimos4 else r.forma_pago, money(r.total)] for r in filas],
+              lambda i: [("Ver recibo", lambda r=filas[i]: self.ver_recibo(r), True)]).pack(fill="x")
+
+    def cambiar_filtro_mesero(self, v):
+        self.filtro_mesero = v
+        self.recargar()
+
+    def ver_recibo(self, r):
+        try:
+            ReceiptWindow(self, datos_recibo(self.db, r, directo=True))
+        except pyodbc.Error as e:
+            messagebox.showerror("Error", err_msg(e))
 
     # ------------------------- CAJA -------------------------
     def caja(self, s):

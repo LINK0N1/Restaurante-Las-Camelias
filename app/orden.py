@@ -1,5 +1,6 @@
-"""Pantalla de la orden: menú a la izquierda y 'Tu orden' a la derecha para el mesero;
-para el cliente muestra únicamente el menú con botón de actualizar."""
+"""Pantalla de la orden: menú a la izquierda y 'Tu orden' a la derecha para el mesero
+(él agrega platillos y cobra). Para el cliente muestra únicamente el menú con botón de actualizar.
+También arma los datos de un recibo para el historial del cliente, del mesero y del gerente."""
 from datetime import datetime
 from tkinter import messagebox
 
@@ -8,7 +9,7 @@ import pyodbc
 
 from db import err_msg
 from ui import (CARD, CHIP, DESCUENTOS, EMOJI_FONT, F, GREEN, INK, MUTED, PROPINAS, Chips,
-                PayDialog, ReceiptWindow, boton, emoji, entrada, limpiar, money, titulo)
+                PayDialog, ReceiptWindow, boton, emoji, entrada, fmt_fecha, limpiar, money, titulo)
 
 
 def cargar_menu(db):
@@ -17,44 +18,35 @@ def cargar_menu(db):
                     "FROM menu.vw_menu_aprobado ORDER BY id_platillo")
 
 
-def obtener_estado_pago_orden(db, id_orden):
-    """Consulta si la orden ya cuenta con un pago registrado en pedidos.cuenta."""
-    try:
-        rows = db.query(
-            "SELECT TOP 1 C.id_cuenta, C.total, C.monto_recibido, C.ultimos4, FP.nombre AS forma_pago "
-            "FROM pedidos.cuenta AS C "
-            "LEFT JOIN pedidos.forma_pago AS FP ON FP.id_forma_pago = C.id_forma_pago "
-            "WHERE C.id_orden = ? ORDER BY C.id_cuenta DESC",
-            id_orden,
-        )
-        if rows:
-            r = rows[0]
-            forma = getattr(r, "forma_pago", None) or ""
-            ult4 = getattr(r, "ultimos4", None)
-            detalle = f"{forma} ****{ult4}" if forma.lower() == "tarjeta" and ult4 else (forma or "Pagada")
-            recibido = getattr(r, "monto_recibido", None)
-            total = float(getattr(r, "total", 0) or 0)
-            cambio = max(0.0, float(recibido) - total) if recibido is not None else None
-            return {
-                "pagada": True,
-                "forma": forma,
-                "detalle": detalle,
-                "total": total,
-                "recibido": float(recibido) if recibido is not None else None,
-                "cambio": cambio,
-            }
-    except pyodbc.Error:
-        pass
-    return {"pagada": False}
+def lineas_orden(db, id_orden, directo=False):
+    """Platillos de una orden. directo=True lee las tablas (gerente, que no ejecuta procedimientos de pedidos)."""
+    if directo:
+        return db.query("SELECT P.nombre, D.cantidad, "
+                        "CAST(D.cantidad * D.precio_unitario AS DECIMAL(10,2)) AS importe "
+                        "FROM pedidos.contiene AS D "
+                        "INNER JOIN menu.platillo AS P ON P.id_platillo = D.id_platillo "
+                        "WHERE D.id_orden = ? ORDER BY P.id_platillo", id_orden)
+    return db.call("pedidos.sp_detalle_orden", id_orden)
+
+
+def datos_recibo(db, r, directo=False, aviso=None, con_factura=False):
+    """Arma los datos de ReceiptWindow a partir de una fila de pedidos.vw_recibos."""
+    detalle = f"Tarjeta ****{r.ultimos4}" if r.ultimos4 else r.forma_pago
+    return {"cuenta": r, "lineas": lineas_orden(db, r.id_orden, directo), "detalle": detalle,
+            "recibido": r.recibido, "fecha": fmt_fecha(r.fecha), "mesa": r.numero_mesa,
+            "mesero": r.mesero, "aviso": aviso,
+            "on_factura": (lambda uso: pedir_factura(db, r.id_cuenta, uso))
+            if con_factura and not r.tiene_factura else None}
 
 
 class OrdenView(ctk.CTkFrame):
     """orden: fila con id_orden (y id_cliente si lo trae)
     mesa: número de mesa · mesero: nombre para el recibo
-    puede_descontar: True para mesero (puede editar/cobrar), False para cliente (solo menú)
-    al_terminar(): se llama después de cobrar, pagar o cancelar"""
+    puede_descontar: True para mesero (toma la orden y cobra), False para cliente (solo ve el menú)
+    al_terminar(): se llama después de cobrar o cancelar
+    titulo_txt: texto del encabezado (por defecto "Mesa N")"""
     def __init__(self, master, db, orden, mesa, mesero, puede_descontar, al_terminar, subtitulo="",
-                 on_actualizar=None):
+                 on_actualizar=None, titulo_txt=None):
         super().__init__(master, fg_color="transparent")
         self.db, self.orden, self.mesa, self.mesero = db, orden, mesa, mesero
         self.puede_descontar, self.al_terminar = puede_descontar, al_terminar
@@ -70,7 +62,7 @@ class OrdenView(ctk.CTkFrame):
         menu.grid(row=0, column=0, sticky="nsew", padx=(0, 14 if puede_descontar else 0))
         head = ctk.CTkFrame(menu, fg_color="transparent")
         head.pack(fill="x")
-        titulo(head, f"Mesa {mesa}", 26).pack(side="left")
+        titulo(head, titulo_txt or f"Mesa {mesa}", 26).pack(side="left")
         if subtitulo:
             ctk.CTkLabel(head, text=subtitulo, text_color=MUTED).pack(side="left", padx=12, pady=(8, 0))
 
@@ -102,17 +94,11 @@ class OrdenView(ctk.CTkFrame):
         titulo(cart, "Tu orden", 22).pack(anchor="w", padx=20, pady=(18, 0))
         ctk.CTkLabel(cart, text=f"Mesa {mesa} · Orden #{orden.id_orden}", text_color=MUTED).pack(anchor="w", padx=20)
 
-        self.banner_pago = ctk.CTkFrame(cart, fg_color="#d9f7e8", corner_radius=12)
-        self.lbl_pago = ctk.CTkLabel(self.banner_pago, text="", text_color="#047857",
-                                     font=(F, 12, "bold"), wraplength=310, justify="left")
-        self.lbl_pago.pack(padx=12, pady=8, anchor="w")
-
         self.lines = ctk.CTkScrollableFrame(cart, fg_color="transparent")
         self.lines.pack(fill="both", expand=True, padx=8, pady=6)
 
-        if puede_descontar:
-            ctk.CTkLabel(cart, text="Descuento (opcional, máx. 10%)", text_color=MUTED).pack(anchor="w", padx=20)
-            Chips(cart, list(DESCUENTOS), self.set_desc).pack(anchor="w", padx=17, pady=(2, 8))
+        ctk.CTkLabel(cart, text="Descuento (opcional, máx. 10%)", text_color=MUTED).pack(anchor="w", padx=20)
+        Chips(cart, list(DESCUENTOS), self.set_desc).pack(anchor="w", padx=17, pady=(2, 8))
         ctk.CTkLabel(cart, text="Propina (opcional)", text_color=MUTED).pack(anchor="w", padx=20)
         Chips(cart, list(PROPINAS), self.set_tip).pack(anchor="w", padx=17, pady=(2, 8))
 
@@ -222,22 +208,6 @@ class OrdenView(ctk.CTkFrame):
         self.btn_cancelar.configure(state="normal" if not self.lineas else "disabled")
         self.update_totals()
 
-        estado = obtener_estado_pago_orden(self.db, self.orden.id_orden)
-        if estado["pagada"]:
-            if estado["forma"].lower() == "tarjeta":
-                msg = f"El cliente ya pagó con tarjeta ({estado['detalle']})."
-            elif estado["cambio"] is not None and estado["cambio"] > 0:
-                msg = (f"El cliente ya pagó en efectivo "
-                       f"(recibido {money(estado['recibido'])}) · Dar cambio: {money(estado['cambio'])}.")
-            else:
-                msg = f"El cliente ya pagó en {estado['detalle'].lower()}."
-            self.lbl_pago.configure(text=msg)
-            self.banner_pago.pack(fill="x", padx=20, pady=(8, 2), before=self.lines)
-            self.btn_cobrar.configure(text="Cerrar mesa (ya pagada)", command=self.al_terminar)
-        else:
-            self.banner_pago.pack_forget()
-            self.btn_cobrar.configure(command=self.cobrar_click)
-
     def set_tip(self, v):
         self.pct = PROPINAS[v]
         self.update_totals()
@@ -287,8 +257,13 @@ class OrdenView(ctk.CTkFrame):
             return messagebox.showerror("No se pudo cobrar", err_msg(e))
         db, master = self.db, self.winfo_toplevel()
         tiene_cliente = getattr(self.orden, "id_cliente", None) is not None
+        if tiene_cliente:
+            aviso = f"Pago registrado. Se le envió el recibo a {self.orden.cliente}."
+        else:
+            aviso = "Pago registrado (público general, sin cliente registrado)."
         datos = {"cuenta": t, "lineas": lineas, "detalle": detalle, "recibido": recibido,
                  "fecha": f"{datetime.now():%d/%m/%Y %H:%M}", "mesa": self.mesa, "mesero": self.mesero,
+                 "aviso": aviso,
                  "on_factura": (lambda uso: pedir_factura(db, t.id_cuenta, uso)) if tiene_cliente else None}
         self.al_terminar()
         ReceiptWindow(master, datos)

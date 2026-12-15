@@ -295,7 +295,7 @@ def build_receipt(d):
 
 class ReceiptWindow(ctk.CTkToplevel):
     """Resumen de cuenta: etiquetas a la izquierda, montos a la derecha, Total en negritas.
-    d = {cuenta, lineas, detalle, recibido, fecha, mesa, mesero, on_factura(opcional)}"""
+    d = {cuenta, lineas, detalle, recibido, fecha, mesa, mesero, on_factura(opcional), aviso(opcional)}"""
     def __init__(self, master, d):
         super().__init__(master)
         self.title("Recibo")
@@ -307,6 +307,10 @@ class ReceiptWindow(ctk.CTkToplevel):
         self.paper = paper
 
         t = d["cuenta"]
+        if d.get("aviso"):          # notificación: "pago registrado", "se le envió el recibo a…"
+            ctk.CTkLabel(paper, text="🔔  " + d["aviso"], fg_color="#d9f7e8", text_color="#047857",
+                         corner_radius=10, font=(F, 13, "bold"), wraplength=320,
+                         justify="left").pack(fill="x", padx=12, pady=(12, 0), ipady=8)
         logo(paper, INK, 22).pack(pady=(16, 0))
         ctk.CTkLabel(paper, text="Recibo de consumo", text_color="#6b7280").pack(pady=(0, 8))
         self.row("Folio", t.folio, size=12)
@@ -328,7 +332,7 @@ class ReceiptWindow(ctk.CTkToplevel):
         self.row("Forma de pago", d["detalle"], size=13)
         if d.get("recibido"):
             self.row("Recibido", money(d["recibido"]), size=13)
-            self.row("Cambio", money(float(d["recibido"]) - float(t.total)), size=13)
+            self.row("Cambio", money(float(d["recibido"]) - float(t.total)), bold=True, size=15)
         self.fin = ctk.CTkLabel(paper, text="¡Gracias por su visita!", text_color="#6b7280")
         self.fin.pack(pady=(14, 16))
 

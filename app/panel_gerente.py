@@ -1,6 +1,6 @@
-
 """Panel del gerente: meseros y sueldos, asistencias y permisos, aprobar menús y cambiar precios,
 reportes (ventas por mesero, platillos, asistencia), recibos de todos los meseros y corte de caja."""
+import traceback
 from datetime import date
 from tkinter import messagebox
 
@@ -44,6 +44,12 @@ class PanelGerente(ctk.CTkFrame):
             # Si falla una consulta (por ejemplo, falta una vista), se ve el error en vez de una pantalla vacía
             ctk.CTkLabel(s, text=f"No se pudo cargar {seccion}:\n{err_msg(e)}", text_color="#e11900",
                          justify="left", wraplength=900).pack(anchor="w", pady=12)
+        except Exception:
+            # Cualquier otro error de Python también se muestra (y queda en la terminal)
+            detalle = traceback.format_exc()
+            print(detalle)
+            ctk.CTkLabel(s, text=f"Error al mostrar {seccion}:\n{detalle[-700:]}", text_color="#e11900",
+                         justify="left", wraplength=900, font=("Consolas", 12)).pack(anchor="w", pady=12)
 
     def mostrar(self, seccion, s):
         {"Meseros": self.meseros, "Asistencia": self.asistencia, "Menús": self.menus,
@@ -331,7 +337,9 @@ class PanelGerente(ctk.CTkFrame):
         meseros = [m.mesero for m in self.db.query(
             "SELECT nombre + ' ' + apellido AS mesero FROM personal.mesero ORDER BY nombre, apellido")]
         opciones = ["Todos"] + meseros
-        if getattr(self, "filtro_mesero", "Todos") not in opciones:
+        # La primera vez (o si ese mesero ya no existe) se muestran todos
+        self.filtro_mesero = getattr(self, "filtro_mesero", "Todos")
+        if self.filtro_mesero not in opciones:
             self.filtro_mesero = "Todos"
         Chips(s, opciones, self.cambiar_filtro_mesero, value=self.filtro_mesero).pack(anchor="w", pady=(0, 12))
         sql = ("SELECT id_cuenta, id_orden, folio, fecha, numero_mesa, mesero, cliente, subtotal, descuento_pct, "

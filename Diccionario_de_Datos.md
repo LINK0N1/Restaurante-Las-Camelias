@@ -1,6 +1,6 @@
-# Diccionario de datos — Restaurante Tontotiuh
+# Diccionario de datos — Restaurante Las Camelias
 
-Diseño de la base `RestauranteTontotiuh` (SQL Server) para el sistema con cuatro tipos de usuario: **administrador**, **gerente**, **mesero** y **cliente**.
+Diseño de la base `RestauranteLasCamelias` (SQL Server) para el sistema con cuatro tipos de usuario: **administrador**, **gerente**, **mesero** y **cliente**.
 
 - 19 tablas agrupadas en 5 esquemas de SQL Server.
 - **Sin ciclos:** entre dos tablas hay un solo camino de relaciones, así ningún dato se puede obtener por dos rutas distintas.
@@ -37,7 +37,7 @@ Los usuarios son LOGINs de SQL Server; cada persona guarda el nombre de su login
 
 ## 2. Diagrama entidad-relación
 
-Las imágenes están en `docs/`: `MER_Chen_Restaurante_Tontotiuh.png` (conceptual) y `esquema_bd.png` (tablas). GitHub y GitLab también dibujan este bloque:
+Las imágenes están en `docs/`: `MER_Chen_Restaurante_Las_Camelias.png` (conceptual) y `esquema_bd.png` (tablas). GitHub y GitLab también dibujan este bloque:
 
 ```mermaid
 erDiagram
@@ -458,7 +458,7 @@ Igual que el ejemplo de clase: **CREATE LOGIN** (servidor) → **CREATE USER** (
 | Rol | Nivel en SQL Server | Puede | No puede |
 |---|---|---|---|
 | **Administrador** | Login en el rol de servidor `sysadmin` (entra a la base como `dbo`) | Crear logins y usuarios, habilitarlos o deshabilitarlos, cambiar contraseñas, BACKUP y RESTORE. Todo se registra en `seguridad.bitacora_admin`. | Su panel no muestra la operación del restaurante. |
-| **Gerente** | Login con base por defecto `RestauranteTontotiuh` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` y `EXECUTE` en `personal` y `menu` (meseros, sueldos, zonas, asistencias y permisos, aprobar menús, precios). `SELECT` en `pedidos` y `reservaciones` (reportes). `EXECUTE` de `sp_corte_caja`. | Crear logins, restaurar, entrar a otras bases, modificar cuentas cobradas. |
+| **Gerente** | Login con base por defecto `RestauranteLasCamelias` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` y `EXECUTE` en `personal` y `menu` (meseros, sueldos, zonas, asistencias y permisos, aprobar menús, precios). `SELECT` en `pedidos` y `reservaciones` (reportes). `EXECUTE` de `sp_corte_caja`. | Crear logins, restaurar, entrar a otras bases, modificar cuentas cobradas. |
 | **Mesero** | Usuario de la base | `EXECUTE` de los procedimientos de mesas, órdenes, cobro (es el único que cobra), historial de sus cobros, factura y permisos; `SELECT` de `menu.vw_menu_aprobado`. Solo mesas de su zona. | Leer tablas directamente, ver sueldos, asistencias o reportes, cambiar precios. |
 | **Cliente** | Usuario de la base | `EXECUTE` de los procedimientos de reservaciones, abrir mesa (sentarse) y ver su mesa, notificación de recibos, historial de pagos, factura y datos; `SELECT` de `menu.vw_menu_aprobado`. | Ordenar o pagar (lo hace el mesero); ver datos de personal o de otros clientes. |
 
@@ -466,7 +466,7 @@ Los permisos se dan directo a cada usuario con GRANT. La misma lista está en `a
 
 ### Restauración
 
-`RESTORE DATABASE` se ejecuta desde `master` y con la base sin otras conexiones (`ALTER DATABASE RestauranteTontotiuh SET SINGLE_USER WITH ROLLBACK IMMEDIATE`). Por eso el panel del administrador abre una conexión a `master` para respaldar y restaurar. Script: `sql/06_respaldo_y_restauracion.sql`.
+`RESTORE DATABASE` se ejecuta desde `master` y con la base sin otras conexiones (`ALTER DATABASE RestauranteLasCamelias SET SINGLE_USER WITH ROLLBACK IMMEDIATE`). Por eso el panel del administrador abre una conexión a `master` para respaldar y restaurar. Script: `sql/06_respaldo_y_restauracion.sql`.
 
 ---
 
@@ -479,6 +479,7 @@ Los permisos se dan directo a cada usuario con GRANT. La misma lista está en `a
 | `reservaciones.vw_agenda` | Cuántas reservaciones y personas hay en cada fecha y hora | agenda, reservacion |
 | `menu.vw_menu_aprobado` | Platillos que se pueden pedir (activos y de menús aprobados) | platillo, menu |
 | `pedidos.vw_cuenta_subtotal` / `pedidos.vw_cuentas` | Subtotal, descuento, propina, total y folio de cada cuenta | cuenta, contiene |
+| `pedidos.vw_detalle_orden` | Detalle de la orden: cada platillo pedido con su cantidad, precio, importe y el total de la orden | contiene, orden, platillo, mesa, mesero, cliente |
 | `pedidos.vw_recibos` | Cada recibo con mesa, mesero, cliente, forma de pago, recibido y cambio | vw_cuentas, orden, mesa, mesero, cliente, pago, forma_pago |
 | `pedidos.vw_corte_dia` | Efectivo, tarjeta, propinas y órdenes cobradas que aún no tienen corte | vw_cuentas, pago |
 | `pedidos.vw_cortes` | Cortes de caja anteriores, con totales sumados de sus cuentas | corte_caja, vw_cuentas, pago, gerente |

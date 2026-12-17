@@ -1,4 +1,4 @@
-# Restaurante Tontotiuh
+# Restaurante Las Camelias
 
 Sistema de reservaciones, pedidos y cuentas para restaurante, con base de datos en **SQL Server** e interfaz de escritorio en **Python** (CustomTkinter).
 
@@ -24,7 +24,7 @@ Cada persona entra con **su propio usuario de SQL Server** y ve solo lo que le c
 
 | Archivo | Contenido |
 |---|---|
-| `sql/01_base_y_tablas.sql` | Crea la base `RestauranteTontotiuh`, los 5 esquemas y las 19 tablas. **Borra la base si ya existía.** |
+| `sql/01_base_y_tablas.sql` | Crea la base `RestauranteLasCamelias`, los 5 esquemas y las 19 tablas. **Borra la base si ya existía.** |
 | `sql/02_datos.sql` | Datos de prueba: zonas, meseros, mesas, menú, clientes, ventas de días anteriores y dos mesas ocupadas. |
 | `sql/03_vistas.sql` | Vistas: estado de las mesas, menú aprobado y todos los reportes del gerente. |
 | `sql/04_procedimientos.sql` | Procedimientos almacenados que usa la interfaz (con transacciones COMMIT / ROLLBACK). |
@@ -38,8 +38,8 @@ Cada persona entra con **su propio usuario de SQL Server** y ve solo lo que le c
 | `app/permisos.py` | Los mismos GRANT de `05_usuarios.sql`; el administrador los usa al crear usuarios. |
 | `config.ejemplo.ini` | Servidor y base. Cópienlo como `config.ini` para cambiar la IP. |
 | `docs/esquema_bd.png` | Modelo lógico (tablas, columnas y llaves). |
-| `docs/MER_Chen_Restaurante_Tontotiuh.png` | Modelo entidad-relación conceptual (notación Chen). |
-| `docs/Casos_de_Uso_Restaurante_Tontotiuh.png` | Diagrama de casos de uso. |
+| `docs/MER_Chen_Restaurante_Las_Camelias.png` | Modelo entidad-relación conceptual (notación Chen). |
+| `docs/Casos_de_Uso_Restaurante_Las_Camelias.png` | Diagrama de casos de uso. |
 
 ---
 
@@ -79,7 +79,7 @@ Requiere Python 3.10+ y el **ODBC Driver 17 o 18 for SQL Server**. Si SQL Server
 
 ### Usuarios de prueba
 
-Contraseña de todos: **`Tontotiuh2026*`**
+Contraseña de todos: **`Camelias2026*`**
 
 | Usuario | Rol | Persona |
 |---|---|---|
@@ -117,11 +117,11 @@ También se puede probar el usuario en SSMS: *Connect → Database Engine → SQ
 **Colores por esquema:** gris `seguridad` · azul `personal` · ocre `menu` · verde `reservaciones` · vino `pedidos`
 N = muchos · 1 = uno · PK llave primaria · FK llave foránea · PF ambas
 
-![Modelo lógico de Restaurante Tontotiuh: 19 tablas en 5 esquemas](docs/esquema_bd.png)
+![Modelo lógico de Restaurante Las Camelias: 19 tablas en 5 esquemas](docs/esquema_bd.png)
 
-![Modelo entidad-relación (Chen)](docs/MER_Chen_Restaurante_Tontotiuh.png)
+![Modelo entidad-relación (Chen)](docs/MER_Chen_Restaurante_Las_Camelias.png)
 
-![Casos de uso](docs/Casos_de_Uso_Restaurante_Tontotiuh.png)
+![Casos de uso](docs/Casos_de_Uso_Restaurante_Las_Camelias.png)
 
 La orden es el centro: une mesa, mesero y, si se identificó, al cliente; de ella salen el detalle (con el precio congelado), la cuenta, su pago y, si se pide, la factura; cada cuenta queda dentro de un corte de caja.
 
@@ -146,7 +146,7 @@ Igual que el ejemplo de clase: **CREATE LOGIN** (servidor) → **CREATE USER** (
 | Rol | Nivel en SQL Server | Permisos |
 |---|---|---|
 | **Administrador** | Login en el rol de servidor `sysadmin` (entra a la base como `dbo`) | Todo: crear logins y usuarios, BACKUP y RESTORE. Cada acción queda en `seguridad.bitacora_admin`. |
-| **Gerente** | Login con base por defecto `RestauranteTontotiuh` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` en `personal` y `menu`; `EXECUTE` de sus procedimientos; `SELECT` en `pedidos` y `reservaciones` (reportes); `EXECUTE` de `sp_corte_caja`. No modifica cuentas cobradas. |
+| **Gerente** | Login con base por defecto `RestauranteLasCamelias` (no tiene usuario en otras bases) | `SELECT, INSERT, UPDATE` en `personal` y `menu`; `EXECUTE` de sus procedimientos; `SELECT` en `pedidos` y `reservaciones` (reportes); `EXECUTE` de `sp_corte_caja`. No modifica cuentas cobradas. |
 | **Mesero** | Usuario de la base | Solo `EXECUTE` de los procedimientos de mesas, órdenes, cobro, historial de cobros y permisos, y `SELECT` del menú aprobado. No lee tablas directamente. |
 | **Cliente** | Usuario de la base | Solo `EXECUTE` de los procedimientos de reservaciones, abrir mesa y ver su mesa, recibos (notificación, historial y factura) y datos, y `SELECT` del menú aprobado. No puede ordenar ni cobrar. |
 
@@ -163,6 +163,7 @@ Se calculan con lo que ya está guardado, así nunca se desfasan. Ni los montos 
 | `reservaciones.vw_agenda` | Cuántas reservaciones y personas hay en cada fecha y hora |
 | `menu.vw_menu_aprobado` | Platillos que se pueden pedir (activos y de menús aprobados) |
 | `pedidos.vw_cuentas` | Subtotal, descuento, propina, total y folio de cada cuenta (desde el detalle y los porcentajes) |
+| `pedidos.vw_detalle_orden` | Detalle de la orden: todo lo que pidió cada orden (mesa, mesero, cliente, platillo, cantidad, precio, importe y total) |
 | `pedidos.vw_recibos` | Cada recibo con mesa, mesero, cliente, forma de pago y cambio (historial del cliente, del mesero y del gerente) |
 | `pedidos.vw_corte_dia` | Efectivo, tarjeta, propinas y órdenes cobradas sin corte |
 | `pedidos.vw_cortes` | Cortes de caja anteriores, con sus totales sumados de sus cuentas |

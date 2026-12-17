@@ -1,10 +1,10 @@
 -- ============================================================
--- RESTAURANTE TONTOTIUH
+-- RESTAURANTE LAS CAMELIAS
 -- 05. Usuarios: LOGIN (servidor) -> USER (base) -> GRANT (permisos)
 -- ------------------------------------------------------------
 -- Mismo proceso que el ejemplo de la maestra (UsuarioEscuela):
 --   1. CREATE LOGIN  a nivel servidor (para poder conectarse)
---   2. CREATE USER   dentro de RestauranteTontotiuh (para poder entrar a la base)
+--   2. CREATE USER   dentro de RestauranteLasCamelias (para poder entrar a la base)
 --   3. GRANT         solo los permisos que necesita cada rol
 --
 -- ANTES DE CORRERLO: el servidor tiene que estar en modo mixto
@@ -12,7 +12,7 @@
 -- Si la consulta de abajo regresa 1, todavía NO está en modo mixto
 -- y ningún login de este script va a poder conectarse.
 --
--- Contraseña de prueba de todos: Tontotiuh2026*
+-- Contraseña de prueba de todos: Camelias2026*
 -- (cámbienlas antes de usarlo en serio; el administrador puede hacerlo desde la app)
 -- ============================================================
 
@@ -28,71 +28,71 @@ GO
 -- ------------------------------------------------------------
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'admin')
     CREATE LOGIN admin
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'gerente')
     CREATE LOGIN gerente
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'leo')
     CREATE LOGIN leo
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'amaury')
     CREATE LOGIN amaury
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'gigi')
     CREATE LOGIN gigi
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'lupita')
     CREATE LOGIN lupita
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'lionel')
     CREATE LOGIN lionel
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'ana')
     CREATE LOGIN ana
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'carlos')
     CREATE LOGIN carlos
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
 IF NOT EXISTS (SELECT * FROM sys.server_principals WHERE name = 'sofia')
     CREATE LOGIN sofia
-    WITH PASSWORD = 'Tontotiuh2026*',
-         DEFAULT_DATABASE = RestauranteTontotiuh,
+    WITH PASSWORD = 'Camelias2026*',
+         DEFAULT_DATABASE = RestauranteLasCamelias,
          CHECK_POLICY = ON,
          CHECK_EXPIRATION = OFF;
 GO
@@ -119,7 +119,7 @@ GO
 -- ------------------------------------------------------------
 -- 2. USERS dentro de la base (uno por login, con el mismo nombre)
 -- ------------------------------------------------------------
-USE RestauranteTontotiuh;
+USE RestauranteLasCamelias;
 GO
 
 IF NOT EXISTS (SELECT * FROM sys.database_principals WHERE name = 'gerente')

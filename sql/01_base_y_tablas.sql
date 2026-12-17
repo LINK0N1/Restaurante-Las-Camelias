@@ -1,5 +1,5 @@
 -- ============================================================
--- RESTAURANTE TONTOTIUH
+-- RESTAURANTE LAS CAMELIAS
 -- 01. Base de datos, esquemas y tablas
 -- ------------------------------------------------------------
 -- Ejecutar conectado como administrador (Windows Authentication o sa).
@@ -13,18 +13,18 @@
 USE master;
 GO
 
-IF EXISTS (SELECT * FROM sys.databases WHERE name = 'RestauranteTontotiuh')
+IF EXISTS (SELECT * FROM sys.databases WHERE name = 'RestauranteLasCamelias')
 BEGIN
     -- Saca a todos los que estén conectados para poder borrarla
-    ALTER DATABASE RestauranteTontotiuh SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
-    DROP DATABASE RestauranteTontotiuh;
+    ALTER DATABASE RestauranteLasCamelias SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE RestauranteLasCamelias;
 END
 GO
 
-CREATE DATABASE RestauranteTontotiuh;
+CREATE DATABASE RestauranteLasCamelias;
 GO
 
-USE RestauranteTontotiuh;
+USE RestauranteLasCamelias;
 GO
 
 -- ------------------------------------------------------------

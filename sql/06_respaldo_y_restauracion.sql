@@ -1,5 +1,5 @@
 -- ============================================================
--- RESTAURANTE TONTOTIUH
+-- RESTAURANTE LAS CAMELIAS
 -- 06. Respaldo y restauración (lo que hace el panel del administrador)
 -- ------------------------------------------------------------
 -- Se ejecuta como administrador y SIEMPRE desde master:
@@ -17,8 +17,8 @@ GO
 -- ------------------------------------------------------------
 -- RESPALDAR
 -- ------------------------------------------------------------
-BACKUP DATABASE RestauranteTontotiuh
-TO DISK = 'RestauranteTontotiuh_prueba.bak'
+BACKUP DATABASE RestauranteLasCamelias
+TO DISK = 'RestauranteLasCamelias_prueba.bak'
 WITH INIT;          -- INIT: si el archivo ya existe, lo reemplaza
 GO
 
@@ -28,15 +28,15 @@ GO
 -- 2. Restaurar encima de la base actual (REPLACE)
 -- 3. Dejar que todos vuelvan a entrar (MULTI_USER)
 -- ------------------------------------------------------------
-ALTER DATABASE RestauranteTontotiuh SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+ALTER DATABASE RestauranteLasCamelias SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
 GO
 
-RESTORE DATABASE RestauranteTontotiuh
-FROM DISK = 'RestauranteTontotiuh_prueba.bak'
+RESTORE DATABASE RestauranteLasCamelias
+FROM DISK = 'RestauranteLasCamelias_prueba.bak'
 WITH REPLACE;
 GO
 
-ALTER DATABASE RestauranteTontotiuh SET MULTI_USER;
+ALTER DATABASE RestauranteLasCamelias SET MULTI_USER;
 GO
 
 -- Los LOGINS viven en master, así que siguen funcionando después de restaurar:

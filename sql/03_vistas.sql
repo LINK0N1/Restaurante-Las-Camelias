@@ -1,12 +1,12 @@
 -- ============================================================
--- RESTAURANTE TONTOTIUH
+-- RESTAURANTE LAS CAMELIAS
 -- 03. Vistas (reportes y consultas que usa la interfaz)
 -- ------------------------------------------------------------
 -- Las vistas se calculan con lo que ya está guardado, así nunca se desfasan.
 -- Se usan subconsultas para contar y sumar por mesero, por mesa o por platillo.
 -- ============================================================
 
-USE RestauranteTontotiuh;
+USE RestauranteLasCamelias;
 GO
 
 -- ------------------------------------------------------------
@@ -81,6 +81,41 @@ FROM menu.platillo AS P
      INNER JOIN menu.menu AS MN ON MN.id_menu = P.id_menu
 WHERE P.activo = 1
   AND MN.estado = 'aprobado';
+GO
+
+-- ------------------------------------------------------------
+-- Detalle de la orden: todo lo que pidió cada orden, con nombres.
+-- La tabla pedidos.contiene guarda solo los números (id_orden, id_platillo);
+-- esta vista la junta con la orden, la mesa, el mesero, el cliente y el platillo.
+-- importe = cantidad x precio del momento; total_orden = suma de toda la orden.
+--   Ver una orden:  SELECT * FROM pedidos.vw_detalle_orden WHERE id_orden = 7;
+-- ------------------------------------------------------------
+CREATE VIEW pedidos.vw_detalle_orden
+AS
+SELECT O.id_orden,
+       O.fecha,
+       O.estado,
+       M.numero_mesa,
+       M.zona,
+       ME.nombre + ' ' + ME.apellido AS mesero,
+       ISNULL((SELECT CL.nombre + ' ' + CL.apellido
+               FROM reservaciones.cliente AS CL
+               WHERE CL.id_cliente = O.id_cliente), 'Público general') AS cliente,
+       O.num_personas,
+       P.id_platillo,
+       P.nombre AS platillo,
+       P.categoria,
+       D.cantidad,
+       D.precio_unitario,
+       CAST(D.cantidad * D.precio_unitario AS DECIMAL(10,2)) AS importe,
+       (SELECT CAST(SUM(X.cantidad * X.precio_unitario) AS DECIMAL(10,2))
+        FROM pedidos.contiene AS X
+        WHERE X.id_orden = O.id_orden) AS total_orden
+FROM pedidos.contiene AS D
+     INNER JOIN pedidos.orden AS O ON O.id_orden = D.id_orden
+     INNER JOIN menu.platillo AS P ON P.id_platillo = D.id_platillo
+     INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
+     INNER JOIN personal.mesero AS ME ON ME.id_mesero = O.id_mesero;
 GO
 
 -- ------------------------------------------------------------

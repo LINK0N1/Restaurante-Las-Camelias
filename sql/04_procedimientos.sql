@@ -1,5 +1,5 @@
 -- ============================================================
--- RESTAURANTE TONTOTIUH
+-- RESTAURANTE LAS CAMELIAS
 -- 04. Procedimientos almacenados
 -- ------------------------------------------------------------
 -- Cada procedimiento sabe quién lo llama con USER_NAME(): el usuario de la
@@ -13,7 +13,7 @@
 -- no cuadra.
 -- ============================================================
 
-USE RestauranteTontotiuh;
+USE RestauranteLasCamelias;
 GO
 
 -- ============================================================

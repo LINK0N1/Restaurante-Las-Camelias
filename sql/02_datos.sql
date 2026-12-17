@@ -1,12 +1,12 @@
 -- ============================================================
--- RESTAURANTE TONTOTIUH
+-- RESTAURANTE LAS CAMELIAS
 -- 02. Datos de prueba
 -- ------------------------------------------------------------
 -- Las fechas van en formato 'AAAAMMDD hh:mm' para que SQL Server
 -- las lea igual sin importar si está en español o en inglés.
 -- ============================================================
 
-USE RestauranteTontotiuh;
+USE RestauranteLasCamelias;
 GO
 
 -- ------------------------------------------------------------

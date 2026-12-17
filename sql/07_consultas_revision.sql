@@ -1,31 +1,47 @@
 -- ============================================================
--- RESTAURANTE TONTOTIUH
--- 07. Consultas de revision (para comprobar todo lo que se registre)
+-- RESTAURANTE LAS CAMELIAS
+-- 07. Consultas de revision (ver y comprobar todo lo que se registra)
 -- ------------------------------------------------------------
--- PARA QUE SIRVE
---   Ver y comprobar lo que se va registrando en la base (lo que hacen
---   los demas desde la app) con consultas, subconsultas, inserts y
---   procedimientos almacenados.
---
 -- COMO USARLO
---   1. Abrelo en SSMS (Windows Authentication, igual que los scripts 01 a 05).
---   2. NO lo ejecutes completo. Selecciona un bloque (o una sola consulta)
+--   1. Abrelo en SSMS con Windows Authentication (igual que 01 a 05).
+--   2. NO lo ejecutes completo. Selecciona UNA consulta (o un bloque)
 --      y presiona F5: SSMS ejecuta solo lo seleccionado.
---   3. Orden recomendado la primera vez:  0, 1, 2, 3 y 4.
+--   3. Primero ejecuta la seccion 0 (entra a la base).
 --
--- QUE SECCIONES SOLO LEEN Y CUALES MODIFICAN DATOS
---   Solo leen:  0, 2, 3, 4, 5, 6, 7, 8, 12 y 13
---   Crean cosas:  1 (3 procedimientos de revision en dbo)
---   Modifican datos (de prueba):  9, 10, 11 y 14
+-- COMO ENCONTRAR UNA CONSULTA
+--   Cada seccion tiene una etiqueta. Presiona Ctrl+F y escribe la
+--   etiqueta, por ejemplo  #S06  para ir a Agenda y reservaciones.
+--   Dentro de cada seccion las consultas estan numeradas (6.1, 6.2...).
+--
+-- INDICE
+--   #S00  Conectar a la base ..................... solo lee
+--   #S01  Procedimientos de revision ............. crea 3 procedimientos (una vez)
+--   #S02  Quien esta conectado (red) ............. solo lee
+--   #S03  Resumen: filas por tabla ............... solo lee
+--   #S04  Monitor rapido (lo ultimo registrado) .. solo lee
+--   #S05  Ver las tablas, una por una ............ solo lee
+--   #S06  Agenda y reservaciones ................. solo lee
+--   #S07  Menu y platillos ....................... solo lee
+--   #S08  Mesas y ordenes ........................ solo lee
+--   #S09  Cuentas, pagos, recibos y corte ........ solo lee
+--   #S10  Personal: meseros, asistencia, sueldos . solo lee
+--   #S11  Todas las vistas ....................... solo lee
+--   #S12  Subconsultas (por tipo) ................ solo lee
+--   #S13  INSERT de prueba ....................... MODIFICA
+--   #S14  Procedimientos probados como cada rol .. MODIFICA (poco)
+--   #S15  Flujos completos (venta, permiso...) ... MODIFICA
+--   #S16  Usuarios y permisos .................... solo lee
+--   #S17  Revisiones de integridad ............... solo lee
+--   #S18  Limpiar los datos de prueba ............ BORRA
 --
 -- CONECTAR COMO OTRO USUARIO O DESDE OTRA COMPUTADORA
 --   En SSMS: clic derecho dentro de esta ventana > Connection > Change Connection
 --     Server name:     localhost   (o la IP del servidor, ej. 192.168.1.77)
 --     Authentication:  SQL Server Authentication
---     Login:           leo, ana, gerente...   Password: Tontotiuh2026*
+--     Login:           leo, ana, gerente...   Password: Camelias2026*
 --   Despues ejecuta la seccion 0 para quedar dentro de la base.
 --
--- DISFRAZARSE DE OTRO USUARIO SIN RECONECTAR
+-- HACERSE PASAR POR OTRO USUARIO SIN RECONECTAR
 --   EXECUTE AS USER = 'leo';   -- a partir de aqui eres el mesero leo
 --   ...
 --   REVERT;                    -- vuelves a ser administrador
@@ -34,16 +50,16 @@
 
 
 -- ============================================================
--- 0. CONECTAR A LA BASE (ejecuta esto primero)
+-- 0. [#S00] CONECTAR A LA BASE (ejecuta esto primero)
 -- ============================================================
-USE RestauranteTontotiuh;
+USE RestauranteLasCamelias;
 GO
 
--- Si quedaste disfrazado de otro usuario por un error, esto te regresa a administrador
+-- 0.1 Si quedaste como otro usuario por un error, esto te regresa a administrador
 REVERT;
 GO
 
--- Con quien estoy conectado y a que base
+-- 0.2 Con quien estoy conectado y a que base
 SELECT DB_NAME()                        AS base_actual,
        @@SERVERNAME                     AS servidor,
        SUSER_SNAME()                    AS login_actual,
@@ -52,23 +68,22 @@ SELECT DB_NAME()                        AS base_actual,
        SERVERPROPERTY('ProductVersion') AS version_sql;
 GO
 
--- Las tablas de la base (deben ser 18)
+-- 0.3 Las tablas de la base por esquema (deben ser 19)
 SELECT S.name AS esquema, T.name AS tabla
 FROM sys.tables AS T
      INNER JOIN sys.schemas AS S ON S.schema_id = T.schema_id
 ORDER BY S.name, T.name;
 GO
 
--- Comprueba que la base es la version nueva
-SELECT CASE WHEN OBJECT_ID('pedidos.contiene', 'U') IS NOT NULL
-            THEN 'OK: la base es la version nueva (existe pedidos.contiene)'
-            ELSE 'ATENCION: falta pedidos.contiene. Vuelve a correr los scripts 01 a 05'
+-- 0.4 Comprueba que la base es la version nueva (con agenda y notificaciones)
+SELECT CASE WHEN OBJECT_ID('reservaciones.agenda', 'U') IS NOT NULL
+             AND COL_LENGTH('pedidos.cuenta', 'visto_cliente') IS NOT NULL
+            THEN 'OK: la base es la version nueva'
+            ELSE 'ATENCION: base vieja. Vuelve a correr los scripts 01 a 05'
        END AS revision;
 GO
-
-
 -- ============================================================
--- 1. PROCEDIMIENTOS DE REVISION (ejecutalos UNA vez)
+-- 1. [#S01] PROCEDIMIENTOS DE REVISION (ejecutalos UNA vez)
 --    Se crean en dbo. Si vuelves a correr 01_base_y_tablas.sql
 --    se borran con la base y hay que crearlos otra vez.
 -- ============================================================
@@ -283,7 +298,7 @@ GO
 
 
 -- ============================================================
--- 2. QUIEN ESTA CONECTADO (comprueba la red)
+-- 2. [#S02] QUIEN ESTA CONECTADO (comprueba la red)
 --    Necesita ser administrador del servidor (sysadmin).
 --    ip_del_cliente: 192.168.x.x = otra computadora
 --                    <local machine> = esta laptop
@@ -304,7 +319,7 @@ GO
 
 
 -- ============================================================
--- 3. RESUMEN: filas por tabla y cuanto cambio desde la instalacion
+-- 3. [#S03] RESUMEN: filas por tabla y cuanto cambio desde la instalacion
 --    filas_iniciales = lo que dejan los scripts 01 a 05.
 --    La columna "cambio" muestra lo que se ha registrado despues.
 -- ============================================================
@@ -337,38 +352,322 @@ ORDER BY tabla;
 GO
 
 
--- ============================================================
--- 4. MONITOR: LO QUE SE ESTA REGISTRANDO (solo lee)
---    Ejecuta de nuevo cualquiera de estas para ver lo nuevo.
--- ============================================================
 
--- 4.1 Todo lo registrado (lo mas nuevo primero)
+-- ============================================================
+-- 4. [#S04] MONITOR RAPIDO: LO ULTIMO QUE SE REGISTRO
+--    Usa los procedimientos de la seccion 1 (ejecutala una vez antes).
+--    Vuelve a ejecutar cualquiera para ver lo nuevo.
+-- ============================================================
+-- 4.1 Todo lo registrado, lo mas nuevo primero
+--      @p_horas = cuantas horas hacia atras (sin parametro = todo)
 EXEC dbo.sp_rev_actividad @p_horas = 1;       -- ultima hora
 EXEC dbo.sp_rev_actividad @p_horas = 24;      -- ultimo dia
 EXEC dbo.sp_rev_actividad;                    -- todo
 GO
 
--- 4.2 Detalle de una orden: la ultima registrada, o una en concreto
+-- 4.2 Una orden completa: encabezado, platillos, cuenta, pago y factura
+--      Sin parametro muestra la ultima orden.
 EXEC dbo.sp_rev_orden;
 EXEC dbo.sp_rev_orden @p_id_orden = 7;
 GO
 
--- 4.3 Ventas de hoy y de un dia en concreto (los datos de ejemplo son del 5 y 6 de dic)
+-- 4.3 Ventas de un dia: totales, por forma de pago, por mesero y platillos
+--      Sin parametro = hoy. Los datos de ejemplo son del 5 y 6 de diciembre.
 EXEC dbo.sp_rev_ventas;
 EXEC dbo.sp_rev_ventas @p_fecha = '20261206';
 GO
 
--- 4.4 Mesas ahora mismo
+
+-- ============================================================
+-- 5. [#S05] VER LAS TABLAS, UNA POR UNA
+--    Selecciona una linea y F5. Las que crecen con el uso salen
+--    con lo mas nuevo primero (ORDER BY ... DESC).
+-- ============================================================
+-- ---------- Esquema seguridad ----------
+-- 5.1 seguridad.bitacora_admin: Lo que hace el administrador (crear usuarios, respaldos...)
+SELECT * FROM seguridad.bitacora_admin ORDER BY id_bitacora DESC;
+GO
+
+-- ---------- Esquema personal ----------
+-- 5.2 personal.gerente: El gerente (login_sql = su usuario de SQL Server)
+SELECT * FROM personal.gerente;
+-- 5.3 personal.mesero: Meseros: zona que atienden, sueldo, si esta activo y su usuario
+SELECT * FROM personal.mesero ORDER BY id_mesero;
+-- 5.4 personal.asistencia: Un registro por mesero por dia: asistio, falta, retardo o permiso
+SELECT * FROM personal.asistencia ORDER BY fecha DESC, id_mesero;
+-- 5.5 personal.historial_sueldo: Cada cambio de sueldo (antes y despues)
+SELECT * FROM personal.historial_sueldo ORDER BY id_hist_sueldo DESC;
+GO
+
+-- ---------- Esquema menu ----------
+-- 5.6 menu.menu: Menus y su estado: borrador, aprobado o rechazado
+SELECT * FROM menu.menu;
+-- 5.7 menu.platillo: Platillos: menu, categoria, precio y si estan activos
+SELECT * FROM menu.platillo ORDER BY id_menu, categoria, nombre;
+-- 5.8 menu.historial_precio: Cada cambio de precio (antes y despues)
+SELECT * FROM menu.historial_precio ORDER BY id_hist_precio DESC;
+GO
+
+-- ---------- Esquema reservaciones ----------
+-- 5.9 reservaciones.cliente: Clientes con sus datos fiscales y su usuario
+SELECT * FROM reservaciones.cliente;
+-- 5.10 reservaciones.mesa: Mesas: numero, zona y capacidad (el estado lo calcula una vista)
+SELECT * FROM reservaciones.mesa ORDER BY numero_mesa;
+-- 5.11 reservaciones.agenda: Cada fecha y hora con reservaciones (no se repite)
+SELECT * FROM reservaciones.agenda ORDER BY fecha DESC, hora DESC;
+-- 5.12 reservaciones.reservacion: Reservaciones: cliente, id_agenda, personas y estado
+SELECT * FROM reservaciones.reservacion ORDER BY id_reservacion DESC;
+GO
+
+-- ---------- Esquema pedidos ----------
+-- 5.13 pedidos.forma_pago: Catalogo: 1 = Efectivo, 2 = Tarjeta
+SELECT * FROM pedidos.forma_pago;
+-- 5.14 pedidos.orden: Ordenes: mesa, mesero, cliente, personas y estado (abierta, pagada, cancelada)
+SELECT * FROM pedidos.orden ORDER BY id_orden DESC;
+-- 5.15 pedidos.contiene: Relacion N:N orden-platillo: cantidad y precio del momento
+SELECT * FROM pedidos.contiene ORDER BY id_orden DESC, id_platillo;
+-- 5.16 pedidos.cuenta: Cuenta cobrada: porcentajes, fecha, corte y si el cliente ya vio su recibo
+SELECT * FROM pedidos.cuenta ORDER BY id_cuenta DESC;
+-- 5.17 pedidos.pago: Pago de cada cuenta: forma, efectivo recibido o ultimos 4 de tarjeta
+SELECT * FROM pedidos.pago ORDER BY id_pago DESC;
+-- 5.18 pedidos.factura: Facturas pedidas: cuenta y uso de CFDI
+SELECT * FROM pedidos.factura ORDER BY id_factura DESC;
+-- 5.19 pedidos.corte_caja: Cortes de caja: quien y cuando
+SELECT * FROM pedidos.corte_caja ORDER BY id_corte DESC;
+GO
+
+
+-- ============================================================
+-- 6. [#S06] AGENDA Y RESERVACIONES
+--    La fecha y la hora viven en reservaciones.agenda; cada reservacion
+--    guarda id_agenda. vw_reservaciones junta las dos (fecha_hora).
+-- ============================================================
+-- 6.1 La agenda: cuantas reservaciones y personas hay en cada fecha y hora
+--      Vista reservaciones.vw_agenda. activas = pendientes o confirmadas.
+SELECT * FROM reservaciones.vw_agenda ORDER BY fecha, hora;
+GO
+
+-- 6.2 Todas las reservaciones con cliente, fecha y hora
+--      JOIN de la vista con la tabla cliente.
+SELECT R.id_reservacion,
+       C.nombre + ' ' + C.apellido AS cliente,
+       R.fecha, R.hora, R.num_personas, R.estado, R.creada
+FROM reservaciones.vw_reservaciones AS R
+     INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
+ORDER BY R.fecha DESC, R.hora DESC;
+GO
+
+-- 6.3 Las mismas, uniendo las TABLAS (sin la vista)
+--      Asi se ve la relacion: reservacion.id_agenda -> agenda.id_agenda.
+SELECT R.id_reservacion, R.id_agenda, A.fecha, A.hora,
+       C.nombre + ' ' + C.apellido AS cliente, R.num_personas, R.estado
+FROM reservaciones.reservacion AS R
+     INNER JOIN reservaciones.agenda AS A ON A.id_agenda = R.id_agenda
+     INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
+ORDER BY A.fecha DESC, A.hora DESC;
+GO
+
+-- 6.4 Reservaciones de HOY que siguen activas
+--      Son las que ve el mesero al abrir una mesa.
+SELECT R.id_reservacion, C.nombre + ' ' + C.apellido AS cliente,
+       R.hora, R.num_personas, R.estado
+FROM reservaciones.vw_reservaciones AS R
+     INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
+WHERE R.fecha = CAST(GETDATE() AS DATE)
+  AND R.estado IN ('pendiente', 'confirmada')
+ORDER BY R.hora;
+GO
+
+-- 6.5 Proximas reservaciones (de hoy en adelante)
+SELECT R.id_reservacion, C.nombre + ' ' + C.apellido AS cliente,
+       R.fecha, R.hora, R.num_personas, R.estado
+FROM reservaciones.vw_reservaciones AS R
+     INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
+WHERE R.fecha >= CAST(GETDATE() AS DATE)
+  AND R.estado IN ('pendiente', 'confirmada')
+ORDER BY R.fecha, R.hora;
+GO
+
+-- 6.6 Reservaciones de un cliente
+--      Cambia @usuario por ana, carlos o sofia.
+DECLARE @usuario VARCHAR(50) = 'ana';
+SELECT R.id_reservacion, R.fecha, R.hora, R.num_personas, R.estado, R.creada
+FROM reservaciones.vw_reservaciones AS R
+WHERE R.id_cliente = (SELECT id_cliente FROM reservaciones.cliente WHERE login_sql = @usuario)
+ORDER BY R.fecha DESC;
+GO
+
+-- 6.7 Reservaciones de una fecha
+--      Cambia la fecha (formato AAAAMMDD).
+DECLARE @dia DATE = '20261224';
+SELECT R.id_reservacion, C.nombre + ' ' + C.apellido AS cliente,
+       R.hora, R.num_personas, R.estado
+FROM reservaciones.vw_reservaciones AS R
+     INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
+WHERE R.fecha = @dia
+ORDER BY R.hora;
+GO
+
+-- 6.8 Cuantas reservaciones hay en cada estado
+--      Una subconsulta por estado (sin GROUP BY).
+SELECT (SELECT COUNT(*) FROM reservaciones.reservacion WHERE estado = 'pendiente')  AS pendientes,
+       (SELECT COUNT(*) FROM reservaciones.reservacion WHERE estado = 'confirmada') AS confirmadas,
+       (SELECT COUNT(*) FROM reservaciones.reservacion WHERE estado = 'cumplida')   AS cumplidas,
+       (SELECT COUNT(*) FROM reservaciones.reservacion WHERE estado = 'cancelada')  AS canceladas;
+GO
+
+-- 6.9 Horario con mas personas esperadas
+--      Subconsulta con MAX sobre la vista de la agenda.
+SELECT fecha, hora, reservaciones_activas, personas_esperadas
+FROM reservaciones.vw_agenda
+WHERE personas_esperadas = (SELECT MAX(personas_esperadas) FROM reservaciones.vw_agenda)
+  AND personas_esperadas > 0;
+GO
+
+-- 6.10 Fechas de la agenda que ya no tienen reservaciones activas
+--      NOT EXISTS: no hay ninguna pendiente o confirmada en ese horario.
+SELECT A.id_agenda, A.fecha, A.hora
+FROM reservaciones.agenda AS A
+WHERE NOT EXISTS (SELECT 1 FROM reservaciones.reservacion AS R
+                  WHERE R.id_agenda = A.id_agenda
+                    AND R.estado IN ('pendiente', 'confirmada'))
+ORDER BY A.fecha, A.hora;
+GO
+
+-- 6.11 Cuantas reservaciones ha hecho cada cliente
+--      Subconsulta correlacionada en el SELECT.
+SELECT C.nombre + ' ' + C.apellido AS cliente,
+       (SELECT COUNT(*) FROM reservaciones.reservacion AS R
+        WHERE R.id_cliente = C.id_cliente) AS total,
+       (SELECT COUNT(*) FROM reservaciones.reservacion AS R
+        WHERE R.id_cliente = C.id_cliente AND R.estado = 'cancelada') AS canceladas
+FROM reservaciones.cliente AS C
+ORDER BY total DESC;
+GO
+
+-- 6.12 Clientes que nunca han reservado
+--      NOT IN con subconsulta.
+SELECT nombre, apellido, email
+FROM reservaciones.cliente
+WHERE id_cliente NOT IN (SELECT id_cliente FROM reservaciones.reservacion);
+GO
+
+-- 6.13 Lo que ve cada usuario en la app (procedimientos)
+--      Cliente: sus reservaciones. Mesero: las de hoy.
+EXECUTE AS USER = 'ana';
+    EXEC reservaciones.sp_mis_reservaciones;
+REVERT;
+EXECUTE AS USER = 'leo';
+    EXEC reservaciones.sp_reservaciones_hoy;
+REVERT;
+GO
+
+
+-- ============================================================
+-- 7. [#S07] MENU Y PLATILLOS
+--    Un menu tiene muchos platillos. Solo se pueden pedir los platillos
+--    activos de menus aprobados (vista menu.vw_menu_aprobado).
+-- ============================================================
+-- 7.1 Menus con su estado y cuantos platillos tienen
+--      Subconsultas correlacionadas en el SELECT.
+SELECT MN.id_menu, MN.nombre, MN.estado, MN.vigente_desde,
+       (SELECT COUNT(*) FROM menu.platillo AS P
+        WHERE P.id_menu = MN.id_menu) AS platillos,
+       (SELECT COUNT(*) FROM menu.platillo AS P
+        WHERE P.id_menu = MN.id_menu AND P.activo = 1) AS activos
+FROM menu.menu AS MN;
+GO
+
+-- 7.2 El menu que ven mesero y cliente en la app
+--      Vista: platillos activos de menus aprobados.
+SELECT * FROM menu.vw_menu_aprobado ORDER BY categoria, nombre;
+GO
+
+-- 7.3 Platillos de una categoria
+--      Cambia la categoria: 'Entradas & Botanas', 'Platos Fuertes' o 'Bebidas'.
+SELECT nombre, descripcion, precio
+FROM menu.vw_menu_aprobado
+WHERE categoria = 'Bebidas'
+ORDER BY precio;
+GO
+
+-- 7.4 Categorias del menu y cuantos platillos tiene cada una
+--      DISTINCT + subconsulta correlacionada (sin GROUP BY).
+SELECT DISTINCT V.categoria,
+       (SELECT COUNT(*) FROM menu.vw_menu_aprobado AS X
+        WHERE X.categoria = V.categoria) AS platillos
+FROM menu.vw_menu_aprobado AS V
+ORDER BY V.categoria;
+GO
+
+-- 7.5 Platillos que NO se pueden pedir y por que
+--      Inactivos o de un menu que no esta aprobado.
+SELECT P.nombre, P.precio, P.activo, MN.nombre AS menu, MN.estado AS estado_menu
+FROM menu.platillo AS P
+     INNER JOIN menu.menu AS MN ON MN.id_menu = P.id_menu
+WHERE P.activo = 0 OR MN.estado <> 'aprobado';
+GO
+
+-- 7.6 Platillo mas caro de cada categoria
+--      Subconsulta correlacionada en el WHERE: compara con el MAX de su categoria.
+SELECT P.categoria, P.nombre, P.precio
+FROM menu.platillo AS P
+WHERE P.precio = (SELECT MAX(X.precio) FROM menu.platillo AS X
+                  WHERE X.categoria = P.categoria)
+ORDER BY P.categoria;
+GO
+
+-- 7.7 Platillos mas y menos vendidos
+--      Vista menu.vw_platillos_vendidos (solo ordenes pagadas).
+SELECT * FROM menu.vw_platillos_vendidos ORDER BY vendidos DESC, importe DESC;
+GO
+
+-- 7.8 Platillos que nunca se han pedido
+--      NOT IN con subconsulta sobre la tabla contiene.
+SELECT id_platillo, nombre, categoria, precio
+FROM menu.platillo
+WHERE id_platillo NOT IN (SELECT id_platillo FROM pedidos.contiene);
+GO
+
+-- 7.9 Historial de cambios de precio
+--      Vista menu.vw_cambios_precio.
+SELECT * FROM menu.vw_cambios_precio ORDER BY fecha DESC;
+GO
+
+-- 7.10 Platillos vendidos con un precio distinto al actual
+--      contiene.precio_unitario guarda el precio del momento de la venta.
+SELECT DISTINCT P.nombre, K.precio_unitario AS precio_vendido, P.precio AS precio_actual
+FROM pedidos.contiene AS K
+     INNER JOIN menu.platillo AS P ON P.id_platillo = K.id_platillo
+WHERE K.precio_unitario <> P.precio;
+GO
+
+
+-- ============================================================
+-- 8. [#S08] MESAS Y ORDENES
+--    Una mesa esta ocupada si tiene una orden abierta (vw_estado_mesas).
+-- ============================================================
+-- 8.1 Mesas ahora mismo: libre u ocupada
 SELECT numero_mesa AS mesa, zona, capacidad,
        CASE WHEN ordenes_abiertas > 0 THEN 'OCUPADA' ELSE 'libre' END AS estado
 FROM reservaciones.vw_estado_mesas
 ORDER BY numero_mesa;
 GO
 
--- 4.5 Ordenes abiertas ahora mismo, con lo que llevan consumido
+-- 8.2 Mesas y el mesero de su zona
+--      LEFT JOIN: la mesa sale aunque su zona no tenga mesero.
+SELECT M.numero_mesa AS mesa, M.zona, M.capacidad,
+       ME.nombre + ' ' + ME.apellido AS mesero_de_la_zona
+FROM reservaciones.mesa AS M
+     LEFT JOIN personal.mesero AS ME ON ME.zona = M.zona AND ME.activo = 1
+ORDER BY M.numero_mesa;
+GO
+
+-- 8.3 Ordenes abiertas ahora, con lo que llevan consumido
+--      origen: 'mesero' la abrio el mesero, 'cliente' se sento el cliente.
 SELECT O.id_orden, M.numero_mesa AS mesa, M.zona,
        ME.nombre + ' ' + ME.apellido AS mesero,
-       ISNULL(C.nombre + ' ' + C.apellido, '(sin cliente)') AS cliente,
+       ISNULL(C.nombre + ' ' + C.apellido, '(publico general)') AS cliente,
        O.num_personas, O.origen, O.fecha,
        (SELECT ISNULL(SUM(K.cantidad * K.precio_unitario), 0)
         FROM pedidos.contiene AS K
@@ -381,113 +680,8 @@ WHERE O.estado = 'abierta'
 ORDER BY O.fecha DESC;
 GO
 
--- 4.6 Ultimas 20 cuentas cobradas
-SELECT TOP 20
-       V.folio, V.fecha, M.numero_mesa AS mesa,
-       ME.nombre + ' ' + ME.apellido AS mesero,
-       V.subtotal, V.descuento_pct, V.propina_pct, V.total,
-       FP.descripcion AS forma_pago,
-       CASE WHEN V.id_corte IS NULL THEN 'Sin corte'
-            ELSE 'Corte #' + CAST(V.id_corte AS VARCHAR(10)) END AS corte
-FROM pedidos.vw_cuentas AS V
-     INNER JOIN pedidos.orden AS O ON O.id_orden = V.id_orden
-     INNER JOIN reservaciones.mesa AS M ON M.id_mesa = O.id_mesa
-     INNER JOIN personal.mesero AS ME ON ME.id_mesero = O.id_mesero
-     INNER JOIN pedidos.pago AS P ON P.id_cuenta = V.id_cuenta
-     INNER JOIN pedidos.forma_pago AS FP ON FP.id_forma_pago = P.id_forma_pago
-ORDER BY V.fecha DESC;
-GO
-
--- 4.7 Lo cobrado que todavia no entra a un corte de caja
-SELECT * FROM pedidos.vw_corte_dia;
-GO
-
--- 4.8 Reservaciones que vienen
-SELECT R.id_reservacion, C.nombre + ' ' + C.apellido AS cliente,
-       R.fecha_hora, R.num_personas, R.estado
-FROM reservaciones.vw_reservaciones AS R
-     INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
-WHERE R.estado IN ('pendiente', 'confirmada')
-  AND R.fecha >= CAST(GETDATE() AS DATE)
-ORDER BY R.fecha_hora;
-GO
-
--- 4.8b Agenda: cuantas reservaciones y personas hay en cada fecha y hora
-SELECT * FROM reservaciones.vw_agenda ORDER BY fecha, hora;
-GO
-
--- 4.8c Recibos de todos los meseros (lo que ve el gerente en la pestana Recibos)
-SELECT folio, fecha, numero_mesa, mesero, cliente, forma_pago, recibido, cambio, total
-FROM pedidos.vw_recibos
-ORDER BY fecha DESC;
-GO
-
--- 4.9 Permisos que esperan respuesta del gerente
-SELECT * FROM personal.vw_asistencia WHERE estado_permiso = 'pendiente';
-GO
-
-
--- ============================================================
--- 5. VER LAS TABLAS (selecciona una linea y F5)
--- ============================================================
-
--- Catalogos (casi no cambian)
-SELECT * FROM personal.gerente;
-SELECT * FROM personal.mesero;
-SELECT * FROM reservaciones.mesa ORDER BY numero_mesa;
-SELECT * FROM reservaciones.cliente;
-SELECT * FROM menu.menu;
-SELECT * FROM menu.platillo ORDER BY id_platillo;
-SELECT * FROM pedidos.forma_pago;
-
--- Lo que se va registrando (lo mas nuevo primero)
-SELECT TOP 20 * FROM pedidos.orden             ORDER BY id_orden DESC;
-SELECT TOP 20 * FROM pedidos.contiene          ORDER BY id_orden DESC, id_platillo;
-SELECT TOP 20 * FROM pedidos.cuenta            ORDER BY id_cuenta DESC;
-SELECT TOP 20 * FROM pedidos.pago              ORDER BY id_pago DESC;
-SELECT TOP 20 * FROM pedidos.factura           ORDER BY id_factura DESC;
-SELECT TOP 20 * FROM pedidos.corte_caja        ORDER BY id_corte DESC;
-SELECT TOP 20 * FROM reservaciones.reservacion ORDER BY id_reservacion DESC;
-SELECT TOP 20 * FROM reservaciones.agenda      ORDER BY fecha DESC, hora DESC;
-SELECT TOP 20 * FROM personal.asistencia       ORDER BY fecha DESC, id_asistencia DESC;
-SELECT TOP 20 * FROM personal.historial_sueldo ORDER BY id_hist_sueldo DESC;
-SELECT TOP 20 * FROM menu.historial_precio     ORDER BY id_hist_precio DESC;
-SELECT TOP 20 * FROM seguridad.bitacora_admin  ORDER BY id_bitacora DESC;
-GO
-
-
--- ============================================================
--- 6. VISTAS (los reportes del gerente)
--- ============================================================
-SELECT * FROM reservaciones.vw_estado_mesas ORDER BY numero_mesa;
-SELECT * FROM menu.vw_menu_aprobado;
-SELECT * FROM pedidos.vw_cuenta_subtotal;
-SELECT * FROM pedidos.vw_cuentas;
-SELECT * FROM pedidos.vw_corte_dia;
-SELECT * FROM pedidos.vw_cortes;
-SELECT * FROM personal.vw_ventas_mesero ORDER BY vendido DESC;
-SELECT * FROM personal.vw_ventas_mesero_hoy ORDER BY vendido DESC;
-SELECT * FROM personal.vw_asistencia ORDER BY fecha DESC;
-SELECT * FROM personal.vw_resumen_asistencia;
-SELECT * FROM menu.vw_platillos_vendidos ORDER BY vendidos DESC;
-SELECT * FROM menu.vw_cambios_precio ORDER BY fecha DESC;
-SELECT * FROM personal.vw_cambios_sueldo ORDER BY fecha DESC;
-GO
-
-
--- ============================================================
--- 7. CONSULTAS CON JOIN
--- ============================================================
-
--- 7.1 Mesas y el mesero de su zona (LEFT JOIN: aparecen aunque no haya mesero)
-SELECT M.numero_mesa AS mesa, M.zona, M.capacidad,
-       ME.nombre + ' ' + ME.apellido AS mesero_de_la_zona
-FROM reservaciones.mesa AS M
-     LEFT JOIN personal.mesero AS ME ON ME.zona = M.zona AND ME.activo = 1
-ORDER BY M.numero_mesa;
-GO
-
--- 7.2 Cada platillo de cada orden (la tabla contiene une orden y platillo)
+-- 8.4 Cada platillo de cada orden
+--      La tabla contiene une orden y platillo (relacion N:N).
 SELECT O.id_orden, O.estado, M.numero_mesa AS mesa,
        P.nombre AS platillo, K.cantidad, K.precio_unitario,
        K.cantidad * K.precio_unitario AS importe
@@ -498,14 +692,73 @@ FROM pedidos.orden AS O
 ORDER BY O.id_orden DESC, P.nombre;
 GO
 
--- 7.3 Ordenes con su cuenta (LEFT JOIN: las abiertas salen sin folio)
+-- 8.4b DETALLE DE LA ORDEN (vista pedidos.vw_detalle_orden): todo lo que pidio una orden
+--      Cambia el numero de la orden. Sin WHERE salen todas las ordenes.
+SELECT id_orden, estado, numero_mesa, mesero, cliente,
+       platillo, cantidad, precio_unitario, importe, total_orden
+FROM pedidos.vw_detalle_orden
+WHERE id_orden = 7
+ORDER BY platillo;
+GO
+
+-- 8.4c Detalle de todas las ordenes, la mas nueva primero
+SELECT * FROM pedidos.vw_detalle_orden ORDER BY id_orden DESC, platillo;
+GO
+
+-- 8.5 Ordenes con su cuenta
+--      LEFT JOIN: las abiertas y canceladas salen sin folio.
 SELECT O.id_orden, O.estado, V.folio, V.total
 FROM pedidos.orden AS O
      LEFT JOIN pedidos.vw_cuentas AS V ON V.id_orden = O.id_orden
 ORDER BY O.id_orden DESC;
 GO
 
--- 7.4 Facturas con los datos del cliente (el RFC se lee del cliente)
+-- 8.6 Cuantas ordenes hay en cada estado
+SELECT (SELECT COUNT(*) FROM pedidos.orden WHERE estado = 'abierta')   AS abiertas,
+       (SELECT COUNT(*) FROM pedidos.orden WHERE estado = 'pagada')    AS pagadas,
+       (SELECT COUNT(*) FROM pedidos.orden WHERE estado = 'cancelada') AS canceladas;
+GO
+
+
+-- ============================================================
+-- 9. [#S09] CUENTAS, PAGOS, RECIBOS Y CORTE DE CAJA
+--    La cuenta solo guarda porcentajes: subtotal, propina y total los
+--    calcula pedidos.vw_cuentas. vw_recibos agrega mesa, mesero, cliente y pago.
+-- ============================================================
+-- 9.1 Recibos de todos los meseros (lo que ve el gerente en Recibos)
+--      cambio = recibido - total (NULL si se pago con tarjeta).
+SELECT folio, fecha, numero_mesa, mesero, cliente,
+       subtotal, monto_descuento, monto_propina, total,
+       forma_pago, recibido, cambio, ultimos4, tiene_factura
+FROM pedidos.vw_recibos
+ORDER BY fecha DESC;
+GO
+
+-- 9.2 Recibos de un mesero
+--      Cambia el nombre (Leo Flores, Lionel Messi...).
+SELECT folio, fecha, numero_mesa, cliente, forma_pago, total
+FROM pedidos.vw_recibos
+WHERE mesero = 'Lionel Messi'
+ORDER BY fecha DESC;
+GO
+
+-- 9.3 Pagos en efectivo con el cambio que se entrego
+SELECT folio, fecha, mesero, total, recibido, cambio
+FROM pedidos.vw_recibos
+WHERE forma_pago = 'Efectivo'
+ORDER BY fecha DESC;
+GO
+
+-- 9.4 Notificaciones de recibo que el cliente todavia no ve
+--      visto_cliente = 0: el mesero ya cobro y la app del cliente aun no lo muestra.
+SELECT R.folio, R.fecha, R.cliente, R.total
+FROM pedidos.vw_recibos AS R
+WHERE R.id_cuenta IN (SELECT id_cuenta FROM pedidos.cuenta WHERE visto_cliente = 0)
+  AND R.id_cliente IS NOT NULL;
+GO
+
+-- 9.5 Facturas con los datos fiscales del cliente
+--      El RFC no se guarda en la factura: se lee del cliente de la orden.
 SELECT 'F-' + CAST(F.id_cuenta AS VARCHAR(10)) AS folio_factura,
        F.fecha, C.nombre + ' ' + C.apellido AS cliente,
        C.rfc, C.razon_social, F.uso_cfdi, V.total
@@ -515,81 +768,171 @@ FROM pedidos.factura AS F
      INNER JOIN reservaciones.cliente AS C ON C.id_cliente = O.id_cliente;
 GO
 
--- 7.5 Asistencias con el nombre del mesero
-SELECT A.fecha, ME.nombre + ' ' + ME.apellido AS mesero, A.tipo, A.motivo, A.estado_permiso
-FROM personal.asistencia AS A
-     INNER JOIN personal.mesero AS ME ON ME.id_mesero = A.id_mesero
-ORDER BY A.fecha DESC, ME.nombre;
+-- 9.6 Lo cobrado que todavia no entra a un corte de caja
+SELECT * FROM pedidos.vw_corte_dia;
 GO
 
--- 7.6 Reservaciones con el nombre del cliente
-SELECT R.id_reservacion, C.nombre + ' ' + C.apellido AS cliente,
-       A.fecha, A.hora, R.num_personas, R.estado, R.creada
-FROM reservaciones.reservacion AS R
-     INNER JOIN reservaciones.agenda AS A ON A.id_agenda = R.id_agenda
-     INNER JOIN reservaciones.cliente AS C ON C.id_cliente = R.id_cliente
-ORDER BY A.fecha DESC, A.hora DESC;
+-- 9.7 Cortes de caja anteriores con sus totales
+SELECT * FROM pedidos.vw_cortes ORDER BY cerrado_en DESC;
 GO
 
-
--- ============================================================
--- 8. SUBCONSULTAS
--- ============================================================
-
--- 8.1 Platillos con precio mayor al promedio
-SELECT nombre, categoria, precio
-FROM menu.platillo
-WHERE precio > (SELECT AVG(precio) FROM menu.platillo)
-ORDER BY precio DESC;
-GO
-
--- 8.2 Platillos del menu principal (el id del menu sale de una subconsulta)
-SELECT nombre, categoria, precio
-FROM menu.platillo
-WHERE id_menu = (SELECT id_menu FROM menu.menu WHERE nombre LIKE 'Men% Principal');
-GO
-
--- 8.3 Meseros que han vendido mas que el promedio
-SELECT mesero, vendido
-FROM personal.vw_ventas_mesero
-WHERE vendido > (SELECT AVG(vendido) FROM personal.vw_ventas_mesero)
-ORDER BY vendido DESC;
-GO
-
--- 8.4 Quien vendio mas y quien vendio menos
-SELECT mesero, vendido
-FROM personal.vw_ventas_mesero
-WHERE vendido = (SELECT MAX(vendido) FROM personal.vw_ventas_mesero)
-   OR vendido = (SELECT MIN(vendido) FROM personal.vw_ventas_mesero);
-GO
-
--- 8.5 Cuentas con total mayor al promedio
+-- 9.8 Cuentas con total mayor al promedio
+--      Subconsulta escalar con AVG.
 SELECT folio, fecha, total
 FROM pedidos.vw_cuentas
 WHERE total > (SELECT AVG(total) FROM pedidos.vw_cuentas)
 ORDER BY total DESC;
 GO
 
--- 8.6 Clientes que nunca han tenido una orden (NOT IN)
+
+-- ============================================================
+-- 10. [#S10] PERSONAL: MESEROS, ASISTENCIA, PERMISOS Y SUELDOS
+
+-- ============================================================
+-- 10.1 Meseros con su zona, sueldo y usuario
+SELECT id_mesero, nombre, apellido, zona, sueldo, activo, login_sql FROM personal.mesero ORDER BY zona;
+GO
+
+-- 10.2 Asistencias con el nombre del mesero
+SELECT * FROM personal.vw_asistencia ORDER BY fecha DESC, mesero;
+GO
+
+-- 10.3 Resumen por mesero: asistencias, retardos, faltas y permisos
+SELECT * FROM personal.vw_resumen_asistencia;
+GO
+
+-- 10.4 Permisos que esperan respuesta del gerente
+SELECT * FROM personal.vw_asistencia WHERE tipo = 'permiso' AND estado_permiso = 'pendiente';
+GO
+
+-- 10.5 Quien falto hoy
+SELECT mesero, motivo FROM personal.vw_asistencia WHERE fecha = CAST(GETDATE() AS DATE) AND tipo = 'falta';
+GO
+
+-- 10.6 Ventas por mesero (quien vendio mas y menos)
+--      vendido no incluye propinas.
+SELECT * FROM personal.vw_ventas_mesero ORDER BY vendido DESC;
+GO
+
+-- 10.7 Historial de cambios de sueldo
+SELECT * FROM personal.vw_cambios_sueldo ORDER BY fecha DESC;
+GO
+
+
+-- ============================================================
+-- 11. [#S11] TODAS LAS VISTAS
+--    Una vista es un SELECT guardado: calcula, no guarda datos.
+-- ============================================================
+-- reservaciones
+SELECT * FROM reservaciones.vw_estado_mesas ORDER BY numero_mesa;   -- libre u ocupada
+SELECT * FROM reservaciones.vw_reservaciones ORDER BY fecha_hora;   -- reservacion + agenda
+SELECT * FROM reservaciones.vw_agenda ORDER BY fecha, hora;         -- resumen por horario
+-- menu
+SELECT * FROM menu.vw_menu_aprobado;                                -- lo que se puede pedir
+SELECT * FROM menu.vw_platillos_vendidos ORDER BY vendidos DESC;    -- mas y menos vendidos
+SELECT * FROM menu.vw_cambios_precio ORDER BY fecha DESC;           -- historial de precios
+-- pedidos
+SELECT * FROM pedidos.vw_detalle_orden ORDER BY id_orden DESC;     -- detalle de la orden
+SELECT * FROM pedidos.vw_cuenta_subtotal;                           -- subtotal de cada cuenta
+SELECT * FROM pedidos.vw_cuentas;                                   -- montos y total de cada cuenta
+SELECT * FROM pedidos.vw_recibos ORDER BY fecha DESC;               -- recibo completo
+SELECT * FROM pedidos.vw_corte_dia;                                 -- cobrado sin corte
+SELECT * FROM pedidos.vw_cortes;                                    -- cortes anteriores
+-- personal
+SELECT * FROM personal.vw_ventas_mesero ORDER BY vendido DESC;      -- ventas por mesero
+SELECT * FROM personal.vw_ventas_mesero_hoy ORDER BY vendido DESC;  -- ventas de hoy
+SELECT * FROM personal.vw_asistencia ORDER BY fecha DESC;           -- asistencias
+SELECT * FROM personal.vw_resumen_asistencia;                       -- conteo por mesero
+SELECT * FROM personal.vw_cambios_sueldo ORDER BY fecha DESC;       -- historial de sueldos
+GO
+
+-- 11.1 Lista de vistas que existen en la base (deben ser 17)
+SELECT S.name AS esquema, V.name AS vista
+FROM sys.views AS V
+     INNER JOIN sys.schemas AS S ON S.schema_id = V.schema_id
+ORDER BY S.name, V.name;
+GO
+
+
+-- ============================================================
+-- 12. [#S12] SUBCONSULTAS (organizadas por tipo)
+--    Una subconsulta es un SELECT dentro de otro. Tipos que hay aqui:
+--      A. Escalar en el WHERE: regresa UN valor (AVG, MAX, MIN) para comparar
+--      B. Con IN / NOT IN: regresa una LISTA de valores
+--      C. Correlacionada en el SELECT: se calcula por cada fila de afuera
+--      D. Con EXISTS / NOT EXISTS: pregunta si hay al menos una fila
+--      E. En el FROM (tabla derivada): el resultado se usa como tabla
+--    Mas subconsultas en las secciones 6, 7 y 9.
+-- ============================================================
+-- ---------- A. Escalar en el WHERE ----------
+
+-- 12.1 Platillos con precio mayor al promedio
+SELECT nombre, categoria, precio
+FROM menu.platillo
+WHERE precio > (SELECT AVG(precio) FROM menu.platillo)
+ORDER BY precio DESC;
+GO
+
+-- 12.2 Platillos del menu principal (el id del menu sale de una subconsulta)
+SELECT nombre, categoria, precio
+FROM menu.platillo
+WHERE id_menu = (SELECT id_menu FROM menu.menu WHERE nombre LIKE 'Men% Principal');
+GO
+
+-- 12.3 Meseros que han vendido mas que el promedio
+SELECT mesero, vendido
+FROM personal.vw_ventas_mesero
+WHERE vendido > (SELECT AVG(vendido) FROM personal.vw_ventas_mesero)
+ORDER BY vendido DESC;
+GO
+
+-- 12.4 Quien vendio mas y quien vendio menos
+SELECT mesero, vendido
+FROM personal.vw_ventas_mesero
+WHERE vendido = (SELECT MAX(vendido) FROM personal.vw_ventas_mesero)
+   OR vendido = (SELECT MIN(vendido) FROM personal.vw_ventas_mesero);
+GO
+
+-- 12.5 La reservacion mas reciente
+SELECT * FROM reservaciones.vw_reservaciones
+WHERE creada = (SELECT MAX(creada) FROM reservaciones.reservacion);
+GO
+
+-- ---------- B. Con IN / NOT IN ----------
+
+-- 12.6 Clientes que nunca han tenido una orden (NOT IN)
 SELECT id_cliente, nombre, apellido
 FROM reservaciones.cliente
 WHERE id_cliente NOT IN (SELECT id_cliente FROM pedidos.orden WHERE id_cliente IS NOT NULL);
 GO
 
--- 8.7 Platillos que nunca se han pedido
-SELECT id_platillo, nombre, categoria
-FROM menu.platillo
-WHERE id_platillo NOT IN (SELECT id_platillo FROM pedidos.contiene);
-GO
-
--- 8.8 Mesas que nunca han tenido una orden
+-- 12.7 Mesas que nunca han tenido una orden (NOT IN)
 SELECT numero_mesa, zona, capacidad
 FROM reservaciones.mesa
 WHERE id_mesa NOT IN (SELECT id_mesa FROM pedidos.orden)
 ORDER BY numero_mesa;
 GO
 
--- 8.9 Subconsulta dentro del SELECT: cuantas reservaciones y ordenes tiene cada cliente
+-- 12.8 Clientes que tienen reservacion de hoy en adelante (IN)
+SELECT nombre, apellido, telefono
+FROM reservaciones.cliente
+WHERE id_cliente IN (SELECT id_cliente FROM reservaciones.vw_reservaciones
+                     WHERE fecha >= CAST(GETDATE() AS DATE)
+                       AND estado IN ('pendiente', 'confirmada'));
+GO
+
+-- 12.9 Platillos que se han vendido en la terraza (IN anidado: dos niveles)
+SELECT nombre, categoria
+FROM menu.platillo
+WHERE id_platillo IN (SELECT id_platillo FROM pedidos.contiene
+                      WHERE id_orden IN (SELECT id_orden FROM pedidos.orden
+                                         WHERE id_mesa IN (SELECT id_mesa FROM reservaciones.mesa
+                                                           WHERE zona = 'Terraza')));
+GO
+
+-- ---------- C. Correlacionada en el SELECT ----------
+
+-- 12.10 Cuantas reservaciones y ordenes tiene cada cliente
 SELECT C.nombre + ' ' + C.apellido AS cliente,
        (SELECT COUNT(*) FROM reservaciones.reservacion AS R
         WHERE R.id_cliente = C.id_cliente) AS reservaciones,
@@ -598,28 +941,71 @@ SELECT C.nombre + ' ' + C.apellido AS cliente,
 FROM reservaciones.cliente AS C;
 GO
 
--- 8.10 EXISTS: meseros que tienen una orden abierta ahora
+-- 12.11 Cuanto ha gastado cada cliente
+SELECT C.nombre + ' ' + C.apellido AS cliente,
+       (SELECT ISNULL(SUM(V.total), 0)
+        FROM pedidos.vw_cuentas AS V
+             INNER JOIN pedidos.orden AS O ON O.id_orden = V.id_orden
+        WHERE O.id_cliente = C.id_cliente) AS gastado
+FROM reservaciones.cliente AS C
+ORDER BY gastado DESC;
+GO
+
+-- 12.12 Cuantas mesas y cuantos meseros hay en cada zona
+SELECT DISTINCT M.zona,
+       (SELECT COUNT(*) FROM reservaciones.mesa AS X WHERE X.zona = M.zona) AS mesas,
+       (SELECT COUNT(*) FROM personal.mesero AS ME WHERE ME.zona = M.zona AND ME.activo = 1) AS meseros
+FROM reservaciones.mesa AS M
+ORDER BY M.zona;
+GO
+
+-- ---------- D. Con EXISTS / NOT EXISTS ----------
+
+-- 12.13 Meseros que tienen una orden abierta ahora (EXISTS)
 SELECT ME.nombre + ' ' + ME.apellido AS mesero, ME.zona
 FROM personal.mesero AS ME
 WHERE EXISTS (SELECT 1 FROM pedidos.orden AS O
               WHERE O.id_mesero = ME.id_mesero AND O.estado = 'abierta');
 GO
 
--- 8.11 NOT EXISTS: meseros que no tienen ninguna falta
+-- 12.14 Meseros que no tienen ninguna falta (NOT EXISTS)
 SELECT ME.nombre + ' ' + ME.apellido AS mesero
 FROM personal.mesero AS ME
 WHERE NOT EXISTS (SELECT 1 FROM personal.asistencia AS A
                   WHERE A.id_mesero = ME.id_mesero AND A.tipo = 'falta');
 GO
 
+-- 12.15 Clientes que han pedido factura alguna vez (EXISTS)
+SELECT C.nombre + ' ' + C.apellido AS cliente, C.rfc
+FROM reservaciones.cliente AS C
+WHERE EXISTS (SELECT 1 FROM pedidos.factura AS F
+                   INNER JOIN pedidos.cuenta AS K ON K.id_cuenta = F.id_cuenta
+                   INNER JOIN pedidos.orden AS O ON O.id_orden = K.id_orden
+              WHERE O.id_cliente = C.id_cliente);
+GO
+
+-- ---------- E. En el FROM (tabla derivada) ----------
+
+-- 12.16 Clientes que gastaron mas de 500 (la subconsulta del FROM se usa como tabla)
+SELECT T.cliente, T.gastado
+FROM (SELECT C.nombre + ' ' + C.apellido AS cliente,
+             (SELECT ISNULL(SUM(V.total), 0)
+              FROM pedidos.vw_cuentas AS V
+                   INNER JOIN pedidos.orden AS O ON O.id_orden = V.id_orden
+              WHERE O.id_cliente = C.id_cliente) AS gastado
+      FROM reservaciones.cliente AS C) AS T
+WHERE T.gastado > 500
+ORDER BY T.gastado DESC;
+GO
+
 
 -- ============================================================
--- 9. INSERT (datos de prueba, MODIFICA la base)
---    Todo lo que se crea aqui se borra con la seccion 14.
+-- 13. [#S13] INSERT (datos de prueba, MODIFICA la base)
+--    Todo lo que se crea aqui se borra con la seccion 18.
 --    Los IF NOT EXISTS evitan duplicados si lo ejecutas dos veces.
 -- ============================================================
 
--- 9.1 Cliente nuevo
+-- 13.1 Cliente nuevo
 IF NOT EXISTS (SELECT 1 FROM reservaciones.cliente WHERE email = 'prueba.revision@correo.com')
     INSERT INTO reservaciones.cliente (nombre, apellido, telefono, email)
     VALUES ('Prueba', 'Revision', '8100000000', 'prueba.revision@correo.com');
@@ -627,7 +1013,7 @@ IF NOT EXISTS (SELECT 1 FROM reservaciones.cliente WHERE email = 'prueba.revisio
 SELECT * FROM reservaciones.cliente WHERE email = 'prueba.revision@correo.com';
 GO
 
--- 9.2 Reservacion para ese cliente (dentro de 5 dias a las 20:00)
+-- 13.2 Reservacion para ese cliente (dentro de 5 dias a las 20:00)
 --     Primero la fecha y hora en la agenda (si no existe), luego la reservacion
 DECLARE @dia DATE = DATEADD(DAY, 5, CAST(GETDATE() AS DATE));
 
@@ -649,7 +1035,7 @@ WHERE id_cliente = (SELECT id_cliente FROM reservaciones.cliente
                     WHERE email = 'prueba.revision@correo.com');
 GO
 
--- 9.3 Mesero de prueba (sin usuario de SQL Server)
+-- 13.3 Mesero de prueba (sin usuario de SQL Server)
 IF NOT EXISTS (SELECT 1 FROM personal.mesero WHERE nombre = 'PruebaMesero')
     INSERT INTO personal.mesero (nombre, apellido, zona, sueldo)
     VALUES ('PruebaMesero', 'Revision', 'Terraza', 8000.00);
@@ -657,7 +1043,7 @@ IF NOT EXISTS (SELECT 1 FROM personal.mesero WHERE nombre = 'PruebaMesero')
 SELECT * FROM personal.mesero WHERE nombre = 'PruebaMesero';
 GO
 
--- 9.4 Asistencia de hoy para ese mesero
+-- 13.4 Asistencia de hoy para ese mesero
 IF NOT EXISTS (SELECT 1 FROM personal.asistencia
                WHERE id_mesero = (SELECT id_mesero FROM personal.mesero WHERE nombre = 'PruebaMesero')
                  AND fecha = CAST(GETDATE() AS DATE))
@@ -669,7 +1055,7 @@ IF NOT EXISTS (SELECT 1 FROM personal.asistencia
 SELECT * FROM personal.vw_asistencia WHERE mesero LIKE 'PruebaMesero%';
 GO
 
--- 9.5 Estos INSERT deben FALLAR: comprueban las restricciones (CHECK y UNIQUE).
+-- 13.5 Estos INSERT deben FALLAR: comprueban las restricciones (CHECK y UNIQUE).
 --     Ejecutalos uno por uno; cada uno debe marcar un error en rojo.
 INSERT INTO personal.mesero (nombre, apellido, zona, sueldo)
 VALUES ('Error', 'Zona', 'Norte', 5000);                  -- la zona no existe (CHECK)
@@ -683,12 +1069,12 @@ GO
 
 
 -- ============================================================
--- 10. PROCEDIMIENTOS DE LA APP, probados como cada rol
+-- 14. [#S14] PROCEDIMIENTOS DE LA APP, probados como cada rol
 --     Los procedimientos revisan quien los llama con USER_NAME().
 --     EXECUTE AS USER te disfraza de ese usuario; REVERT te regresa.
 -- ============================================================
 
--- 10.1 Quien soy segun el usuario (sp_mi_usuario)
+-- 14.1 Quien soy segun el usuario (sp_mi_usuario)
 EXEC seguridad.sp_mi_usuario;                         -- como administrador (dbo)
 
 EXECUTE AS USER = 'gerente';
@@ -704,7 +1090,7 @@ EXECUTE AS USER = 'ana';
 REVERT;
 GO
 
--- 10.2 Lo que ve un mesero (lionel, zona 1: tiene la mesa 1 ocupada)
+-- 14.2 Lo que ve un mesero (lionel, zona 1: tiene la mesa 1 ocupada)
 EXECUTE AS USER = 'lionel';
     EXEC pedidos.sp_mesas_mesero;
     EXEC pedidos.sp_orden_de_mesa @p_id_mesa = 1;
@@ -715,7 +1101,7 @@ EXECUTE AS USER = 'lionel';
 REVERT;
 GO
 
--- 10.3 Lo que ve un cliente (ana)
+-- 14.3 Lo que ve un cliente (ana)
 EXECUTE AS USER = 'ana';
     EXEC reservaciones.sp_mis_datos;
     EXEC reservaciones.sp_mis_reservaciones;
@@ -726,7 +1112,7 @@ EXECUTE AS USER = 'ana';
 REVERT;
 GO
 
--- 10.4 Un cliente (carlos) crea una reservacion, la ve y la cancela
+-- 14.4 Un cliente (carlos) crea una reservacion, la ve y la cancela
 DECLARE @cuando DATETIME = DATEADD(DAY, 10, GETDATE());
 DECLARE @res INT;
 
@@ -752,10 +1138,10 @@ GO
 
 
 -- ============================================================
--- 11. FLUJOS COMPLETOS (MODIFICAN la base; se limpian con la seccion 14)
+-- 15. [#S15] FLUJOS COMPLETOS (MODIFICAN la base; se limpian con la seccion 18)
 -- ============================================================
 
--- 11.1 Venta completa de un mesero: abrir mesa, pedir, quitar, cobrar.
+-- 15.1 Venta completa de un mesero: abrir mesa, pedir, quitar, cobrar.
 --      Usa la mesa @mesa (debe estar libre) y el mesero de su zona.
 DECLARE @mesa INT = 8;
 DECLARE @personas INT = 3;
@@ -822,7 +1208,7 @@ EXEC dbo.sp_rev_orden @p_id_orden = @orden;
 GO
 
 
--- 11.2 Venta a un cliente registrado (ana): el MESERO abre la mesa a su nombre, ordena y
+-- 15.2 Venta a un cliente registrado (ana): el MESERO abre la mesa a su nombre, ordena y
 --      cobra con tarjeta. Ana recibe la notificacion de su recibo y pide factura.
 --      (El cliente puede sentarse en una mesa, pero no ordena ni paga: eso lo hace el mesero.)
 DECLARE @mesa INT = 17;
@@ -889,7 +1275,7 @@ EXEC dbo.sp_rev_orden @p_id_orden = @orden;
 GO
 
 
--- 11.3 Permiso: el mesero lo pide y el gerente lo aprueba
+-- 15.3 Permiso: el mesero lo pide y el gerente lo aprueba
 DECLARE @id INT;
 
 IF NOT EXISTS (SELECT 1 FROM personal.asistencia WHERE motivo = 'Prueba de revision')
@@ -911,7 +1297,7 @@ SELECT * FROM personal.vw_asistencia WHERE id_asistencia = @id;
 GO
 
 
--- 11.4 Gerente: cambia el sueldo del mesero de prueba (queda en el historial).
+-- 15.4 Gerente: cambia el sueldo del mesero de prueba (queda en el historial).
 --      Antes ejecuta el INSERT 9.3.
 DECLARE @mesero INT = (SELECT id_mesero FROM personal.mesero WHERE nombre = 'PruebaMesero');
 DECLARE @nuevo DECIMAL(10,2);
@@ -933,7 +1319,7 @@ SELECT * FROM personal.vw_cambios_sueldo ORDER BY fecha DESC;
 GO
 
 
--- 11.5 Gerente: crea un menu y un platillo de prueba, cambia el precio (historial)
+-- 15.5 Gerente: crea un menu y un platillo de prueba, cambia el precio (historial)
 --      y aprueba el menu un momento para verlo en vw_menu_aprobado.
 --      OJO: mientras esta aprobado, el platillo de prueba se ve en la app.
 DECLARE @menu INT;
@@ -981,8 +1367,8 @@ SELECT * FROM menu.menu WHERE id_menu = @menu;
 GO
 
 
--- 11.6 OPCIONAL: corte de caja. Liga TODAS las cuentas sin corte a un corte nuevo.
---      Solo se permite un corte por dia. Se deshace con la seccion 14.
+-- 15.6 OPCIONAL: corte de caja. Liga TODAS las cuentas sin corte a un corte nuevo.
+--      Solo se permite un corte por dia. Se deshace con la seccion 18.
 EXECUTE AS USER = 'gerente';
     EXEC pedidos.sp_corte_caja;
 REVERT;
@@ -993,10 +1379,10 @@ GO
 
 
 -- ============================================================
--- 12. USUARIOS Y PERMISOS (solo lee)
+-- 16. [#S16] USUARIOS Y PERMISOS (solo lee)
 -- ============================================================
 
--- 12.1 Usuarios del sistema: de que tabla salen y si el LOGIN esta habilitado
+-- 16.1 Usuarios del sistema: de que tabla salen y si el LOGIN esta habilitado
 SELECT U.rol, U.login_sql, U.persona,
        CASE WHEN SP.name IS NULL THEN 'sin login en SQL Server'
             WHEN SP.is_disabled = 1 THEN 'deshabilitado'
@@ -1015,7 +1401,7 @@ FROM (
 ORDER BY U.rol, U.login_sql;
 GO
 
--- 12.2 Permisos de un usuario (cambia @usuario por gerente, leo, ana...)
+-- 16.2 Permisos de un usuario (cambia @usuario por gerente, leo, ana...)
 DECLARE @usuario SYSNAME = 'leo';
 
 SELECT USER_NAME(P.grantee_principal_id) AS usuario,
@@ -1029,7 +1415,7 @@ WHERE P.grantee_principal_id = USER_ID(@usuario)
 ORDER BY objeto, permiso;
 GO
 
--- 12.3 Cada uno de estos DEBE fallar con "permission denied" (los roles estan limitados).
+-- 16.3 Cada uno de estos DEBE fallar con "permission denied" (los roles estan limitados).
 --      Ejecuta uno por uno.
 EXECUTE AS USER = 'leo';                              -- un mesero no lee tablas
     SELECT * FROM personal.mesero;
@@ -1058,7 +1444,7 @@ GO
 
 
 -- ============================================================
--- 13. REVISIONES DE INTEGRIDAD (todas deben dar OK, con 0 problemas)
+-- 17. [#S17] REVISIONES DE INTEGRIDAD (todas deben dar OK, con 0 problemas)
 -- ============================================================
 SELECT revision, problemas,
        CASE WHEN problemas = 0 THEN 'OK' ELSE 'REVISAR' END AS resultado
@@ -1111,8 +1497,8 @@ GO
 
 
 -- ============================================================
--- 14. LIMPIAR LOS DATOS DE PRUEBA (BORRA, se protege con @confirmar)
---     Borra lo que crearon las secciones 9, 10 y 11:
+-- 18. [#S18] LIMPIAR LOS DATOS DE PRUEBA (BORRA, se protege con @confirmar)
+--     Borra lo que crearon las secciones 13, 14 y 15:
 --       - ordenes con id mayor a 8 (los datos originales llegan a la 8),
 --         con sus cuentas, pagos y facturas
 --       - los cortes de caja de HOY (y suelta sus cuentas)

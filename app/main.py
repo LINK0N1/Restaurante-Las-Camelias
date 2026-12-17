@@ -1,5 +1,5 @@
 """
-Restaurante Tontotiuh - Interfaz (mismo diseño de la interfaz original del mesero)
+Restaurante Las Camelias - Interfaz (mismo diseño de la interfaz original del mesero)
 
 Requisitos:  pip install -r requirements.txt   (customtkinter, pyodbc)
 Antes de usarla ejecuta en SQL Server los scripts de la carpeta sql/ en orden (01 a 05).

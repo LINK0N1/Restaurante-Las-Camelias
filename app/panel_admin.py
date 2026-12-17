@@ -164,7 +164,7 @@ class PanelAdmin(ctk.CTkFrame):
         acciones = ctk.CTkFrame(s, fg_color=CARD, corner_radius=14)
         acciones.pack(fill="x", pady=14)
         boton(acciones, "Respaldar ahora", self.respaldar, height=44).pack(side="left", padx=16, pady=14)
-        self.archivo = entrada(acciones, "Archivo .bak para restaurar (ej. RestauranteTontotiuh_20261207.bak)", width=460)
+        self.archivo = entrada(acciones, "Archivo .bak para restaurar (ej. RestauranteLasCamelias_20261207.bak)", width=460)
         self.archivo.pack(side="left", padx=8)
         boton(acciones, "Restaurar", lambda: self.restaurar(self.archivo.get().strip()), oscuro=False,
               height=44).pack(side="left", padx=8)

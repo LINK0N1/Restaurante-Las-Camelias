@@ -1,3 +1,4 @@
+
 """Panel del gerente: meseros y sueldos, asistencias y permisos, aprobar menús y cambiar precios,
 reportes (ventas por mesero, platillos, asistencia), recibos de todos los meseros y corte de caja."""
 import traceback

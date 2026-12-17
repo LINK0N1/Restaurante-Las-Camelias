@@ -18,7 +18,7 @@ def _leer_config():
     # config.ejemplo.ini trae los valores por defecto; config.ini (si existe) los reemplaza
     cfg.read([RAIZ / "config.ejemplo.ini", RAIZ / "config.ini"], encoding="utf-8")
     sec = cfg["servidor"] if cfg.has_section("servidor") else {}
-    return sec.get("servidor", "localhost"), sec.get("base", "RestauranteTontotiuh")
+    return sec.get("servidor", "localhost"), sec.get("base", "RestauranteLasCamelias")
 
 
 SERVIDOR, BASE = _leer_config()

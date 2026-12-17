@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-APP_NAME = "Restaurante Tontotiuh"
+APP_NAME = "Restaurante Las Camelias"
 
 # Paleta (la misma de la interfaz original)
 BG, CARD, INK, GREEN, RED = "#f6f6f6", "#ffffff", "#000000", "#06c167", "#e11900"
@@ -72,7 +72,7 @@ def limpiar(frame):
 def logo(parent, color, size):
     f = ctk.CTkFrame(parent, fg_color="transparent")
     ctk.CTkLabel(f, text="Restaurante ", font=(F, size), text_color=color).pack(side="left")
-    ctk.CTkLabel(f, text="Tontotiuh", font=(F, size, "bold"), text_color=GREEN).pack(side="left")
+    ctk.CTkLabel(f, text="Las Camelias", font=(F, size, "bold"), text_color=GREEN).pack(side="left")
     return f
 
 
